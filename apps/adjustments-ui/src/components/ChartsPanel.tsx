@@ -77,8 +77,9 @@ export function ChartsPanel({
         data: ["Base", "Adjusted", "Delta"],
         textStyle: { color: "#94a3b8", fontSize: 11 },
         top: 0,
+        left: "center",
       },
-      grid: { left: 56, right: 56, top: 34, bottom: 28 },
+      grid: { left: 56, right: 56, top: 48, bottom: 28 },
       xAxis: {
         type: "category",
         data: labels,

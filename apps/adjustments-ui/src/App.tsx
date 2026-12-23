@@ -113,7 +113,17 @@ export default function App() {
 
   // Evaluate rules -> query Arrow IPC for matrix & 9Q trajectory
   useEffect(() => {
-    if (!sessionId || !isReady || !schema || !groupByDim || !activeMetric) return;
+    if (
+      !sessionId ||
+      !isReady ||
+      !schema ||
+      !groupByDim ||
+      !activeMetric ||
+      !schema.manifest.columns[groupByDim] ||
+      !schema.manifest.columns[activeMetric]
+    ) {
+      return;
+    }
     let cancelled = false;
     const timeAxis = schema.manifest.time_axis?.name ?? "quarter";
 
@@ -159,7 +169,7 @@ export default function App() {
         target_metric: activeMetric,
         filters,
       }),
-    enabled: !!sessionId && isReady && !!activeMetric,
+    enabled: !!sessionId && isReady && !!schema && !!activeMetric && Boolean(schema.manifest.columns[activeMetric]),
   });
 
   const commitsQ = useQuery<CommitResponse[]>({
@@ -177,6 +187,9 @@ export default function App() {
     const m = models.find((x) => x.model_id === modelId);
     setSelectedModelId(modelId);
     setSelectedSnapshotId(m?.snapshots[0]?.snapshot_id ?? "");
+    setGroupByDim("");
+    setActiveMetric("");
+    setFilters({});
   };
 
   const handleFilterChange = (dim: string, value: string) => {
