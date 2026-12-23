@@ -1,0 +1,47 @@
+[workspace]
+name = "ccar-adjustments-platform"
+version = "0.1.0"
+description = "Generic CCAR forecast adjustment platform (FastAPI + PyIceberg PostgreSQL SqlCatalog + DuckDB + Arrow + React/ECharts/AG Grid)"
+channels = ["conda-forge"]
+platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
+
+[dependencies]
+python = "3.11.*"
+postgresql = ">=16"
+nodejs = ">=20"
+fastapi = ">=0.115"
+uvicorn = ">=0.32"
+python-duckdb = ">=1.1"
+pyarrow = ">=18"
+pyiceberg = ">=0.8"
+pyiceberg-core = "*"
+sqlalchemy = ">=2.0"
+psycopg2 = ">=2.9"
+pydantic = ">=2.9"
+pydantic-settings = ">=2.6"
+pandas = ">=2.2"
+numpy = ">=1.26"
+s3fs = "*"
+httpx = ">=0.27"
+pytest = ">=8.0"
+pip = "*"
+
+[pypi-dependencies]
+adjust-sdk = { path = "./packages/adjust-sdk", editable = true }
+
+[activation.env]
+PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/services/adjustments-runtime"
+
+[tasks]
+pg-init = "bash scripts/pg_local.sh init"
+pg-start = "bash scripts/pg_local.sh start"
+pg-stop = "bash scripts/pg_local.sh stop"
+pg-status = "bash scripts/pg_local.sh status"
+seed = "python -m examples.seed_iceberg"
+seed-reset = "python -m examples.seed_iceberg --reset"
+api = "uvicorn app.main:app --app-dir services/adjustments-runtime --reload --host 127.0.0.1 --port 8000"
+ui-install = "npm --prefix apps/adjustments-ui install"
+ui = "npm --prefix apps/adjustments-ui run dev"
+ui-build = "npm --prefix apps/adjustments-ui run build"
+test = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "local" } }
+test-pg = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "postgres_local", DATABASE_URL = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform", ICEBERG_CATALOG_URI = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform" } }

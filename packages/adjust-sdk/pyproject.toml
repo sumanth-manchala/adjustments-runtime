@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adjust-sdk"
+version = "0.1.0"
+description = "Thin Python SDK for CCAR risk model adjustment entrypoints"
+requires-python = ">=3.11"
+dependencies = [
+    "pyarrow>=18",
+    "pydantic>=2.9",
+    "pandas>=2.2",
+    "numpy>=1.26",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["adjust_sdk*"]

@@ -1,0 +1,124 @@
+import { Table, tableFromIPC } from "apache-arrow";
+import type {
+  AdjustmentRule,
+  AttributionResponse,
+  CommitResponse,
+  EvaluateResponse,
+  ModelInfo,
+  SchemaResponse,
+  SessionResponse,
+} from "./types";
+
+async function jsonFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`${res.status} ${res.statusText}: ${text}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  health: () =>
+    jsonFetch<{ status: string; storage_mode: string; db_dialect: string; iceberg_warehouse: string }>("/api/health"),
+
+  listModels: () => jsonFetch<ModelInfo[]>("/api/models"),
+
+  createSession: (model_id: string, snapshot_id?: string) =>
+    jsonFetch<SessionResponse>("/api/sessions", {
+      method: "POST",
+      body: JSON.stringify({ model_id, snapshot_id: snapshot_id ?? null }),
+    }),
+
+  getSessionStatus: (sessionId: string) =>
+    jsonFetch<SessionResponse>(`/api/sessions/${sessionId}/status`),
+
+  getSessionSchema: (sessionId: string) =>
+    jsonFetch<SchemaResponse>(`/api/sessions/${sessionId}/schema`),
+
+  evaluate: (sessionId: string, rules: AdjustmentRule[]) =>
+    jsonFetch<EvaluateResponse>(`/api/sessions/${sessionId}/evaluate`, {
+      method: "POST",
+      body: JSON.stringify({ rules }),
+    }),
+
+  queryArrow: async (
+    sessionId: string,
+    payload: {
+      stack_hash?: string;
+      rules?: AdjustmentRule[];
+      group_by: string[];
+      filters: Record<string, (string | number)[]>;
+      metrics: string[];
+    },
+  ): Promise<Table> => {
+    const res = await fetch(`/api/sessions/${sessionId}/query`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/vnd.apache.arrow.stream",
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Arrow query failed (${res.status}): ${text}`);
+    }
+    const buf = await res.arrayBuffer();
+    return tableFromIPC(new Uint8Array(buf));
+  },
+
+  attribution: (
+    sessionId: string,
+    payload: {
+      rules: AdjustmentRule[];
+      target_metric: string;
+      filters: Record<string, (string | number)[]>;
+    },
+  ) =>
+    jsonFetch<AttributionResponse>(`/api/sessions/${sessionId}/attribution`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  commit: (
+    sessionId: string,
+    payload: {
+      name: string;
+      rationale: string;
+      created_by: string;
+      rules: AdjustmentRule[];
+      target_metric: string;
+      filters: Record<string, (string | number)[]>;
+    },
+  ) =>
+    jsonFetch<CommitResponse>(`/api/sessions/${sessionId}/commit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listCommits: (modelId: string) =>
+    jsonFetch<CommitResponse[]>(`/api/models/${modelId}/commits`),
+};
+
+export function formatMetric(value: number, unit: string | null | undefined, signed = false): string {
+  if (!Number.isFinite(value)) return "—";
+  const sign = signed && value > 0 ? "+" : value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (unit === "pct") {
+    return `${sign}${(abs * 100).toFixed(2)}%`;
+  }
+  if (unit === "usd") {
+    return `${sign}$${abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}M`;
+  }
+  if (unit === "bps") {
+    return `${sign}${abs.toFixed(0)} bps`;
+  }
+  return `${sign}${abs.toLocaleString("en-US", { maximumFractionDigits: 3 })}`;
+}

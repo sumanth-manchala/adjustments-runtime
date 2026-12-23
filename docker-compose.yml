@@ -1,0 +1,62 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ccar-postgres
+    environment:
+      POSTGRES_USER: ccar
+      POSTGRES_PASSWORD: ccar_pass
+      POSTGRES_DB: ccar_platform
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ccar -d ccar_platform"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: ccar-rustfs
+    command: server /data --console-address :9001
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9000/minio/health/live || exit 0"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs-init:
+    image: amazon/aws-cli:latest
+    container_name: ccar-rustfs-init
+    depends_on:
+      rustfs:
+        condition: service_started
+    environment:
+      AWS_ACCESS_KEY_ID: rustfsadmin
+      AWS_SECRET_ACCESS_KEY: rustfsadmin
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        for i in $(seq 1 20); do
+          if aws --endpoint-url http://rustfs:9000 s3 ls >/dev/null 2>&1; then
+            break
+          fi
+          sleep 1
+        done
+        aws --endpoint-url http://rustfs:9000 s3 mb s3://ccar-warehouse || true
+        echo "Bucket s3://ccar-warehouse ready."
+
+volumes:
+  postgres_data:
+  rustfs_data:

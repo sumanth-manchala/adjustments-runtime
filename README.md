@@ -1,0 +1,199 @@
+# adjustments-runtime
+
+A **generic, schema-driven forecast adjustments runtime** built for regulatory risk modeling platforms (CCAR / DFAST / CECL / IFRS 9).
+
+In large banking risk pipelines, loan-level **PySpark** forecasts take tens of minutes to hours across millions of accounts. Once those forecasts are materialized into **Apache Iceberg** at cohort/aggregate granularity, modelers need an interactive way to tweak assumptions (PD, LGD, prepayment, NOI haircuts, management overlays), re-execute a downstream model entrypoint, inspect updated projections in real time, and capture an **SR 11-7** audit trail—all without hardcoding dimensions or forcing model teams off Python.
+
+This repository implements **Phase 1**: a local, end-to-end vertical slice managed entirely with **Pixi**, designed so its in-memory worker boundary maps cleanly onto a **Phase 2 OpenShift (OCP) Control Plane + Platform Sidecar + Team Model Container** architecture.
+
+See [docs/architecture.md](docs/architecture.md) for the full Arrow schema contract, adjustment rule semantics, and Phase 2 OpenShift blueprint.
+
+---
+
+## Architecture
+
+```text
+┌────────────────────────────────────────────────────────────────────────────┐
+│  React UI (apps/adjustments-ui)                                            │
+│  AG Grid Community · Apache ECharts · apache-arrow · TanStack Query        │
+└────────────────────────────────────┬───────────────────────────────────────┘
+                                     │ Standard HTTP (JSON + HTTP Polling)
+                                     │ Binary Arrow IPC (application/vnd.apache.arrow.stream)
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  Generic Adjustments Runtime (services/adjustments-runtime)                │
+│  FastAPI Control Plane · Session/Audit DB (SQLAlchemy / PostgreSQL)        │
+└────────────────────────────────────┬───────────────────────────────────────┘
+                                     │ WorkerBackend Protocol (Phase 2 OCP seam)
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  InMemorySidecarEngine  (Phase 2 -> OCP Platform Sidecar + Model Pod)      │
+│  • PyIceberg SqlCatalog (PostgreSQL) pinned to immutable snapshot_id       │
+│  • Base pa.Table + bounded LRU cache keyed by canonical rules stack_hash   │
+│  • DuckDB zero-copy dynamic pivot / rollup / weighted-average engine       │
+│  • Calls team model entrypoint implementing adjust-sdk.AdjustmentModel     │
+└────────────────────────────────────┬───────────────────────────────────────┘
+                                     │
+                                     ▼
+┌────────────────────────────────────────────────────────────────────────────┐
+│  PostgreSQL (shared: runtime metadata + PyIceberg SqlCatalog)              │
+│  + RustFS S3 (or local filesystem warehouse in dev/CI)                     │
+└────────────────────────────────────────────────────────────────────────────┘
+```
+
+### Key Design Choices
+- **Corporate-network safe:** Uses standard HTTP polling (`GET /api/sessions/{id}/status`) and binary HTTP Arrow IPC streams—no WebSockets or SSE required.
+- **No model-side WASM:** Model teams keep their existing Python libraries and validated Docker images; the UI handles dynamic rendering strictly from Arrow field metadata.
+- **Two distinct sample models prove zero hardcoding:**
+  - `retail_credit_9q` (`scenario`, `product`, `fico_band`, `vintage`, `region`, `quarter`) — 9-quarter recursive PD/LGD/Prepay → balance runoff → NCO → 4Q forward ACL → Provision.
+  - `cre_stress_9q` (`scenario`, `property_type`, `metro_tier`, `ltv_bucket`, `quarter`) — CRE stress model with NOI haircut → effective LGD → Expected Loss & RWA impact.
+- **Shared PostgreSQL:** Hosts both runtime metadata (`adj_sessions`, `adj_sets`, `adj_audit_events`) and the PyIceberg `SqlCatalog` (`iceberg_tables`, `iceberg_namespace_properties`).
+
+---
+
+## Repository Layout
+
+| Path | Purpose |
+| :--- | :--- |
+| `pixi.toml`, `pixi.lock` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`) and task runner. |
+| `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
+| `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
+| `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
+| `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
+| `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
+| `apps/adjustments-ui/` | React + TypeScript + Vite UI featuring **AG Grid Community**, **Apache ECharts** (9Q combo chart + SR 11-7 waterfall), `apache-arrow` `tableFromIPC()`, and TanStack Query polling. |
+| `docs/architecture.md` | Arrow metadata contract, rule stack & attribution semantics, and Phase 2 OpenShift (OCP) pod/sidecar blueprint. |
+
+---
+
+## Quickstart (All via Pixi)
+
+### 1. Install environment & UI dependencies
+```bash
+pixi install
+pixi run ui-install
+```
+
+### 2. Choose a storage mode
+
+#### Mode A — Pixi Local PostgreSQL (zero Docker, port `54320`)
+```bash
+pixi run pg-init
+pixi run pg-start
+
+STORAGE_MODE=postgres_local \
+  DATABASE_URL=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
+  ICEBERG_CATALOG_URI=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
+  pixi run seed-reset
+
+# Terminal 1 — FastAPI runtime (http://127.0.0.1:8000)
+STORAGE_MODE=postgres_local \
+  DATABASE_URL=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
+  ICEBERG_CATALOG_URI=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
+  pixi run api
+
+# Terminal 2 — React UI (http://localhost:5173)
+pixi run ui
+```
+Stop the local Postgres cluster when finished with `pixi run pg-stop`.
+
+#### Mode B — Docker Compose (PostgreSQL 16 + RustFS S3)
+```bash
+cp .env.example .env
+docker compose up -d
+pixi run seed-reset
+pixi run api   # Terminal 1 (http://127.0.0.1:8000)
+pixi run ui    # Terminal 2 (http://localhost:5173)
+```
+RustFS S3 API runs on `http://localhost:9000` and console on `http://localhost:9001` (`rustfsadmin` / `rustfsadmin`).
+
+#### Mode C — Zero-daemon SQLite (`STORAGE_MODE=local`)
+```bash
+STORAGE_MODE=local pixi run seed-reset
+STORAGE_MODE=local pixi run api   # Terminal 1
+pixi run ui                       # Terminal 2
+```
+
+> **Tip:** Set `SIMULATED_STARTUP_DELAY_MS=1500` in `.env` or your shell to visualize the UI's HTTP polling transitions (`STARTING` → `LOADING_DATA` → `READY`).
+
+---
+
+## REST & Binary Arrow IPC API Reference
+
+| Method | Endpoint | Response Format | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/health` | `application/json` | Runtime health, active `storage_mode`, DB dialect, and Iceberg warehouse URI. |
+| `GET` | `/api/models` | `application/json` | Registered models with metadata and available Iceberg `snapshot_id`s (data-bearing snapshots only, serialized as strings to avoid JS precision loss). |
+| `POST` | `/api/sessions` | `application/json` | Opens or attaches to a warm worker for `(model_id, snapshot_id)`. Returns `session_id` and status. |
+| `GET` | `/api/sessions/{id}/status` | `application/json` | Polling endpoint returning `STARTING`, `LOADING_DATA`, `READY`, or `FAILED` + row count. |
+| `GET` | `/api/sessions/{id}/schema` | `application/json` | Dynamic `SchemaManifest` decoded from Arrow field metadata + distinct `dimension_values` from DuckDB. |
+| `POST` | `/api/sessions/{id}/evaluate` | `application/json` | Applies an ordered `rules` list through the model entrypoint, caches output Arrow table by `stack_hash`, and returns latency & cache-hit info. |
+| `POST` | `/api/sessions/{id}/query` | `application/vnd.apache.arrow.stream` | Runs a validated DuckDB pivot/aggregation (`group_by`, `filters`, `metrics`) across base and adjusted Arrow tables and streams `<m>_base`, `<m>_adj`, `<m>_delta`, `<m>_delta_pct`. |
+| `POST` | `/api/sessions/{id}/attribution` | `application/json` | Computes the ordered SR 11-7 attribution waterfall (`Base Forecast` → layer deltas → `Final Adjusted`). |
+| `POST` | `/api/sessions/{id}/commit` | `application/json` | Persists an immutable `AdjustmentSetRecord` + `AuditEventRecord` linked to the pinned Iceberg `snapshot_id` and `stack_hash`. |
+| `GET` | `/api/models/{model_id}/commits` | `application/json` | Lists committed adjustment sets for a model (latest 50) so they can be inspected or reloaded. |
+
+---
+
+## Onboarding a New Model (`adjust-sdk`)
+
+Any model team plugs into the platform by implementing `AdjustmentModel` and annotating its output `pyarrow.Schema` with semantic metadata:
+
+```python
+import pyarrow as pa
+from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
+
+
+class MyRiskModel(AdjustmentModel):
+    model_id = "my_risk_model_9q"
+    display_name = "My Risk Model (9Q)"
+    description = "Post-aggregation waterfall entrypoint."
+    iceberg_table = "ccar.my_risk_base"
+    primary_metric = "expected_loss"
+
+    def describe(self) -> pa.Schema:
+        return pa.schema([
+            tag_field("scenario", pa.string(), role="dimension", label="Scenario"),
+            tag_field("segment", pa.string(), role="dimension", label="Segment"),
+            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter"),
+            tag_field(
+                "pd", pa.float64(), role="input_metric", label="PD",
+                editable=True, unit="pct", agg="weighted_avg", weight_col="exposure",
+            ),
+            tag_field("exposure", pa.float64(), role="output_metric", label="Exposure ($M)", unit="usd", agg="sum"),
+            tag_field("expected_loss", pa.float64(), role="output_metric", label="Expected Loss ($M)", unit="usd", agg="sum"),
+        ])
+
+    def evaluate(self, base_table: pa.Table, rules: list[AdjustmentRule], params=None) -> pa.Table:
+        df = apply_rules_to_dataframe(base_table.to_pandas(), rules, allowed_metrics={"pd"})
+        df["expected_loss"] = df["exposure"] * df["pd"]
+        return pa.Table.from_pandas(df, schema=self.describe(), preserve_index=False)
+```
+
+Register the instance in `services/adjustments-runtime/app/registry.py` (or serve it inside a dedicated model container in Phase 2). The runtime and React UI automatically discover its dimensions, editable metrics, weighted-average rules, filters, charts, and grid layout with zero frontend changes.
+
+---
+
+## Testing & Verification
+
+```bash
+pixi run test       # Integration tests against SQLite + local Iceberg warehouse
+pixi run test-pg    # Integration tests against Pixi local PostgreSQL SqlCatalog (port 54320)
+pixi run ui-build   # TypeScript type-check + Vite production build
+```
+
+What the test suite verifies:
+- Dynamic model & Iceberg snapshot discovery (`retail_credit_9q` and `cre_stress_9q` with distinct dimensions)
+- HTTP session status polling reaching `READY`
+- Recursive 9-quarter cascade (`PD` shock in Q2 reduces surviving Q3 `start_balance` and increases Q1 `acl`)
+- Top-down `pro_rata` allocation reconciling to the exact overlay total
+- Binary `application/vnd.apache.arrow.stream` round-trip parsed via `pyarrow.ipc.open_stream`
+- Attribution waterfall reconciliation (`base + sum(deltas) == final`)
+- Immutable commit persistence & audit retrieval
+- Strict column validation (rejecting unknown columns with HTTP `400`)
+
+---
+
+## License
+
+MIT

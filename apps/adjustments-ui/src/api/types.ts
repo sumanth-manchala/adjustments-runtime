@@ -1,0 +1,112 @@
+export interface SnapshotInfo {
+  snapshot_id: string;
+  timestamp_ms: number;
+  operation: string;
+  row_count: number;
+}
+
+export interface ModelInfo {
+  model_id: string;
+  display_name: string;
+  description: string;
+  iceberg_table: string;
+  primary_metric: string;
+  version: string;
+  snapshots: SnapshotInfo[];
+}
+
+export interface ColumnMeta {
+  name: string;
+  dtype: string;
+  role: "dimension" | "time_axis" | "input_metric" | "output_metric" | "internal";
+  label: string;
+  editable: boolean;
+  unit: "usd" | "pct" | "bps" | "count" | "ratio" | null;
+  agg: "sum" | "weighted_avg" | null;
+  weight_col: string | null;
+  hierarchy: string | null;
+}
+
+export interface SchemaManifest {
+  dimensions: ColumnMeta[];
+  time_axis: ColumnMeta | null;
+  input_metrics: ColumnMeta[];
+  output_metrics: ColumnMeta[];
+  columns: Record<string, ColumnMeta>;
+}
+
+export interface SessionResponse {
+  session_id: string;
+  model_id: string;
+  snapshot_id: string;
+  status: "STARTING" | "LOADING_DATA" | "READY" | "FAILED";
+  status_detail: string;
+  row_count: number;
+  error?: string | null;
+}
+
+export interface SchemaResponse {
+  session_id: string;
+  model_id: string;
+  snapshot_id: string;
+  primary_metric: string;
+  manifest: SchemaManifest;
+  dimension_values: Record<string, (string | number)[]>;
+}
+
+export type OperationType = "multiply" | "add" | "override";
+export type AllocationType = "direct" | "pro_rata";
+
+export interface AdjustmentRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  filters: Record<string, (string | number)[]>;
+  target_metric: string;
+  operation: OperationType;
+  value: number;
+  allocation: AllocationType;
+  rationale: string;
+}
+
+export interface EvaluateResponse {
+  session_id: string;
+  stack_hash: string;
+  elapsed_ms: number;
+  cache_hit: boolean;
+  row_count: number;
+}
+
+export interface AttributionStep {
+  label: string;
+  rule_id: string | null;
+  type: "base" | "delta" | "total";
+  value: number;
+  delta: number;
+}
+
+export interface AttributionResponse {
+  session_id: string;
+  target_metric: string;
+  steps: AttributionStep[];
+}
+
+export interface CommitResponse {
+  id: string;
+  session_id: string;
+  model_id: string;
+  snapshot_id: string;
+  name: string;
+  rationale: string;
+  created_by: string;
+  stack_hash: string;
+  rules: AdjustmentRule[];
+  summary: {
+    target_metric: string;
+    base_value: number;
+    final_value: number;
+    total_delta: number;
+    rule_count: number;
+  };
+  created_at: string;
+}

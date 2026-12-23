@@ -1,0 +1,9 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adjustments-runtime"
+version = "0.1.0"
+description = "Generic CCAR forecast adjustments runtime (FastAPI + PyIceberg + DuckDB + Arrow)"
+requires-python = ">=3.11"

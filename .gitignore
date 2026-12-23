@@ -1,0 +1,27 @@
+# Pixi environment (keep pixi.lock tracked for reproducible installs)
+.pixi/
+
+# Local runtime state (SQLite DBs, local Postgres cluster, local Iceberg warehouse)
+.local_data/
+
+# Environment files / secrets
+.env
+.env.local
+.env.*.local
+
+# Python build & cache artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Vite frontend build artifacts
+apps/adjustments-ui/node_modules/
+apps/adjustments-ui/dist/
+
+# OS & logs
+.DS_Store
+*.log

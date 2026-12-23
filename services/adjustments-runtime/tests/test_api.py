@@ -1,0 +1,232 @@
+from __future__ import annotations
+
+import io
+
+import pyarrow as pa
+import pyarrow.ipc as pa_ipc
+import pytest
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.main import create_app
+from examples.seed_iceberg import seed_all
+
+
+def _parse_arrow(content: bytes) -> pa.Table:
+    with pa_ipc.open_stream(io.BytesIO(content)) as reader:
+        return reader.read_all()
+
+
+@pytest.fixture(scope="module")
+def client():
+    settings = get_settings()
+    seed_all(reset=True)
+    app = create_app(settings)
+    with TestClient(app) as tc:
+        yield tc
+
+
+def test_health_and_models(client: TestClient):
+    r = client.get("/api/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+
+    models_r = client.get("/api/models")
+    assert models_r.status_code == 200
+    models = {m["model_id"]: m for m in models_r.json()}
+    assert "retail_credit_9q" in models
+    assert "cre_stress_9q" in models
+    assert len(models["retail_credit_9q"]["snapshots"]) == 2
+    assert len(models["cre_stress_9q"]["snapshots"]) == 2
+
+
+def test_retail_recursive_cascade_and_arrow_ipc(client: TestClient):
+    sess_r = client.post("/api/sessions", json={"model_id": "retail_credit_9q"})
+    assert sess_r.status_code == 200
+    sess = sess_r.json()
+    sid = sess["session_id"]
+
+    status_r = client.get(f"/api/sessions/{sid}/status")
+    assert status_r.status_code == 200
+    assert status_r.json()["status"] == "READY"
+    assert status_r.json()["row_count"] > 0
+
+    schema_r = client.get(f"/api/sessions/{sid}/schema")
+    assert schema_r.status_code == 200
+    schema_data = schema_r.json()
+    dim_names = [d["name"] for d in schema_data["manifest"]["dimensions"]]
+    assert "product" in dim_names and "fico_band" in dim_names
+
+    # Apply a Q2 PD shock on Auto <660 -> must cascade into Q3+ surviving balance and Q1+ provision
+    rules = [
+        {
+            "id": "r1",
+            "name": "Auto Subprime Q2 PD x1.5",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"], "fico_band": ["<660"], "quarter": [2]},
+            "target_metric": "pd",
+            "operation": "multiply",
+            "value": 1.5,
+            "allocation": "direct",
+            "rationale": "Used car depreciation shock",
+        }
+    ]
+    eval_r = client.post(f"/api/sessions/{sid}/evaluate", json={"rules": rules})
+    assert eval_r.status_code == 200
+    stack_hash = eval_r.json()["stack_hash"]
+
+    # Second eval hits LRU cache
+    eval_hit = client.post(f"/api/sessions/{sid}/evaluate", json={"rules": rules})
+    assert eval_hit.status_code == 200
+    assert eval_hit.json()["cache_hit"] is True
+
+    q_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "stack_hash": stack_hash,
+            "group_by": ["quarter"],
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"], "fico_band": ["<660"]},
+            "metrics": ["start_balance", "end_balance", "nco", "acl", "provision"],
+        },
+    )
+    assert q_r.status_code == 200
+    assert q_r.headers["content-type"] == "application/vnd.apache.arrow.stream"
+    tbl = _parse_arrow(q_r.content)
+    assert tbl.num_rows == 9
+    df = tbl.to_pandas().sort_values("quarter").reset_index(drop=True)
+
+    # Q2 NCO rises, Q3 start_balance falls due to higher Q2 defaults (recursive roll-forward)
+    assert df.loc[df["quarter"] == 2, "nco_delta"].iloc[0] > 0
+    assert df.loc[df["quarter"] == 3, "start_balance_delta"].iloc[0] < 0
+    assert df.loc[df["quarter"] == 1, "acl_delta"].iloc[0] > 0
+
+
+def test_pro_rata_overlay_attribution_and_commit(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "retail_credit_9q"}).json()
+    sid = sess["session_id"]
+
+    overlay_amt = 25.0
+    rules = [
+        {
+            "id": "r1",
+            "name": "Auto PD +20%",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"]},
+            "target_metric": "pd",
+            "operation": "multiply",
+            "value": 1.2,
+            "allocation": "direct",
+            "rationale": "Macro stress",
+        },
+        {
+            "id": "r2",
+            "name": "Mortgage Q4 NCO Overlay +$25M",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Mortgage"], "quarter": [4]},
+            "target_metric": "nco_overlay",
+            "operation": "add",
+            "value": overlay_amt,
+            "allocation": "pro_rata",
+            "rationale": "Management overlay",
+        },
+    ]
+
+    # Verify exact pro-rata allocation sums to +$25M on Mortgage Q4
+    q_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "rules": rules,
+            "group_by": ["product"],
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Mortgage"], "quarter": [4]},
+            "metrics": ["nco", "nco_overlay"],
+        },
+    )
+    assert q_r.status_code == 200
+    tbl = _parse_arrow(q_r.content)
+    df = tbl.to_pandas()
+    assert abs(df["nco_overlay_delta"].iloc[0] - overlay_amt) < 1e-6
+    assert abs(df["nco_delta"].iloc[0] - overlay_amt) < 1e-6
+
+    # Verify attribution waterfall reconciles: base + sum(deltas) == final
+    attr_r = client.post(
+        f"/api/sessions/{sid}/attribution",
+        json={
+            "rules": rules,
+            "target_metric": "nco",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert attr_r.status_code == 200
+    steps = attr_r.json()["steps"]
+    assert len(steps) == 4  # Base, r1, r2, Final
+    base = steps[0]["value"]
+    sum_deltas = sum(s["delta"] for s in steps if s["type"] == "delta")
+    final = steps[-1]["value"]
+    assert abs((base + sum_deltas) - final) < 1e-4
+
+    # Commit & retrieve SR 11-7 audit record
+    commit_r = client.post(
+        f"/api/sessions/{sid}/commit",
+        json={
+            "name": "CCAR Q4 Overlay Package",
+            "rationale": "Submitted for MRM review",
+            "created_by": "test-modeler",
+            "rules": rules,
+            "target_metric": "nco",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert commit_r.status_code == 200
+    commit_id = commit_r.json()["id"]
+
+    hist_r = client.get("/api/models/retail_credit_9q/commits")
+    assert hist_r.status_code == 200
+    assert any(c["id"] == commit_id for c in hist_r.json())
+
+
+def test_second_model_cre_generic_schema(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "cre_stress_9q"}).json()
+    sid = sess["session_id"]
+
+    schema = client.get(f"/api/sessions/{sid}/schema").json()
+    dim_names = [d["name"] for d in schema["manifest"]["dimensions"]]
+    assert dim_names == ["scenario", "property_type", "metro_tier", "ltv_bucket"]
+
+    rules = [
+        {
+            "id": "cre1",
+            "name": "Office NOI Haircut +15%",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "property_type": ["Office"]},
+            "target_metric": "noi_haircut",
+            "operation": "add",
+            "value": 0.15,
+            "allocation": "direct",
+            "rationale": "Refinancing pressure",
+        }
+    ]
+    q_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "rules": rules,
+            "group_by": ["property_type"],
+            "filters": {"scenario": ["Severely Adverse"]},
+            "metrics": ["expected_loss", "rwa_impact"],
+        },
+    )
+    assert q_r.status_code == 200
+    df = _parse_arrow(q_r.content).to_pandas()
+    office_delta = df.loc[df["property_type"] == "Office", "expected_loss_delta"].iloc[0]
+    ind_delta = df.loc[df["property_type"] == "Industrial", "expected_loss_delta"].iloc[0]
+    assert office_delta > 0
+    assert abs(ind_delta) < 1e-9
+
+
+def test_invalid_column_rejected(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "cre_stress_9q"}).json()
+    sid = sess["session_id"]
+    q_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={"group_by": ["nonexistent_col"], "filters": {}},
+    )
+    assert q_r.status_code == 400
