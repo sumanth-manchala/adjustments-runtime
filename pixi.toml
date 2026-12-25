@@ -24,6 +24,8 @@ numpy = ">=1.26"
 s3fs = "*"
 httpx = ">=0.27"
 pytest = ">=8.0"
+ty = ">=1.0"
+ffmpeg = ">=7"
 pip = "*"
 
 [pypi-dependencies]
@@ -44,5 +46,6 @@ ui-install = "npm --prefix apps/adjustments-ui install"
 ui = "npm --prefix apps/adjustments-ui run dev"
 ui-build = "npm --prefix apps/adjustments-ui run build"
 film-demo = "node scripts/film_demo.mjs"
+typecheck = "ty check packages/adjust-sdk examples services/adjustments-runtime"
 test = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "local" } }
 test-pg = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "postgres_local", DATABASE_URL = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform", ICEBERG_CATALOG_URI = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform" } }

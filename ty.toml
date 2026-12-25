@@ -1,0 +1,6 @@
+[environment]
+python-version = "3.11"
+extra-paths = [".", "packages/adjust-sdk", "services/adjustments-runtime"]
+
+[src]
+include = ["packages/adjust-sdk", "examples", "services/adjustments-runtime"]

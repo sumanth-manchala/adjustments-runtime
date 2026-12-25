@@ -79,7 +79,7 @@ class IcebergCatalogClient:
         snaps: list[dict[str, Any]] = []
         for s in tbl.snapshots():
             summary_obj = s.summary
-            op = summary_obj.operation.value if summary_obj and summary_obj.operation else "append"
+            op = summary_obj.operation.value if summary_obj is not None else "append"
             total_records = 0
             if summary_obj and summary_obj.additional_properties:
                 raw_total = summary_obj.additional_properties.get("total-records", "0")

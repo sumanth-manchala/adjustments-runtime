@@ -84,7 +84,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 | Path | Purpose |
 | :--- | :--- |
-| `pixi.toml`, `pixi.lock` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`) and task runner. |
+| `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
 | `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
 | `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
 | `scripts/film_demo.mjs` | Reproducible Playwright + `ffmpeg` filming script (`pixi run film-demo`) capturing the standalone Stageshow walkthrough into `docs/images/curve-studio-demo.{gif,mp4}`. |
@@ -209,6 +209,7 @@ class MyRiskModel(AdjustmentModel):
 ## Testing & Verification
 
 ```bash
+pixi run typecheck  # Python static type checking with ty across SDK, examples, and runtime
 pixi run test       # Integration tests against SQLite + local Iceberg warehouse
 pixi run test-pg    # Integration tests against Pixi local PostgreSQL SqlCatalog (port 54320)
 pixi run ui-build   # TypeScript type-check + Vite production build

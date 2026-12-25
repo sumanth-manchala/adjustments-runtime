@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, cast
 
 import pyarrow as pa
 from pydantic import BaseModel, Field
@@ -25,6 +25,8 @@ _VALID_ROLES = {
     "output_metric",
     "internal",
 }
+_VALID_UNITS = {"usd", "pct", "bps", "count", "ratio"}
+_VALID_AGGS = {"sum", "weighted_avg"}
 
 
 class ColumnMeta(BaseModel):
@@ -106,15 +108,25 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
     for field in schema:
         meta = _decode_meta(field.metadata)
         role_raw = meta.get("role", "internal")
-        role: FieldRole = role_raw if role_raw in _VALID_ROLES else "internal"  # type: ignore[assignment]
+        role: FieldRole = (
+            cast(FieldRole, role_raw) if role_raw in _VALID_ROLES else "internal"
+        )
+        unit_raw = meta.get("unit")
+        unit: UnitType | None = (
+            cast(UnitType, unit_raw) if unit_raw in _VALID_UNITS else None
+        )
+        agg_raw = meta.get("agg")
+        agg: AggType | None = (
+            cast(AggType, agg_raw) if agg_raw in _VALID_AGGS else None
+        )
         col = ColumnMeta(
             name=field.name,
             dtype=str(field.type),
             role=role,
             label=meta.get("label", field.name.replace("_", " ").title()),
             editable=meta.get("editable", "false").lower() == "true",
-            unit=meta.get("unit") or None,  # type: ignore[arg-type]
-            agg=meta.get("agg") or None,  # type: ignore[arg-type]
+            unit=unit,
+            agg=agg,
             weight_col=meta.get("weight_col") or None,
             hierarchy=meta.get("hierarchy") or None,
             primary=meta.get("primary", "false").lower() == "true",
