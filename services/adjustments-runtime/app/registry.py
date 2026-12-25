@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from examples.cre_loss_model import CreLossModel
+from examples.ppnr_model import PpnrModel
 from examples.retail_credit_model import RetailCreditModel
 
 from adjust_sdk import AdjustmentModel
@@ -27,4 +28,5 @@ def create_default_registry() -> ModelRegistry:
     return ModelRegistry([
         RetailCreditModel(),
         CreLossModel(),
+        PpnrModel(),
     ])

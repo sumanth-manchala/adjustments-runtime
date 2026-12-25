@@ -12,6 +12,7 @@ Every `AdjustmentModel.describe()` returns a `pyarrow.Schema` whose fields carry
 | :--- | :--- | :--- |
 | `role` | `scenario_axis` · `dimension` · `time_axis` · `input_metric` · `output_metric` · `internal` | Drives scenario pills, filter bars, group-by selectors, X-axis switchers, editable curves/inputs, output charts, and internal helper columns excluded from user pivoting. |
 | `primary` | `"true"` · `"false"` | Marks the default `time_axis` when a model defines multiple time axes (e.g., `quarter` over `projection_year`). |
+| `polarity` | `"higher_is_worse"` · `"higher_is_better"` | Controls delta coloring across KPIs, unified Output Impact chip, waterfall bars, and AG Grid (`+NCO` is red; `+PPNR`/`+NII` is green). Defaults to `"higher_is_worse"`. |
 | `label` | Display string | Human-readable label shown in grid headers, charts, and dropdowns. |
 | `editable` | `"true"` · `"false"` | Controls whether `AdjustmentRule`s (and Curve Studio handles) may target the column. |
 | `unit` | `usd` · `pct` · `bps` · `count` · `ratio` | Formatting rule in AG Grid cells and Apache ECharts tooltips/axes. |
@@ -97,6 +98,12 @@ Curve Studio (`apps/adjustments-ui`) provides an interactive, graph-first worksp
 | **Output Trajectory** *(top right)* | `role="output_metric"` (defaults to `primary_metric`) | Downstream impact of all tweaks (e.g., `Net Charge-Offs`, `Provision`, `ACL`, `End Balance`, `Expected Loss`, `RWA Impact`): `Base` vs. `Adjusted` bars + `Delta` line. | Read-only live preview; switch output metric freely without losing input edits. |
 | **SR 11-7 Attribution Waterfall** *(bottom right)* | Active `output_metric` | Cumulative bridge: `Base` → each captured adjustment rule → `Final Adjusted`. | Mute/unmute layers to inspect isolated impact before publishing. |
 | **Inline Editable Matrix** *(bottom)* | Active `input_metric` + key `output_metric` | Tabular `Q1`–`Q9` view of Base, Editable Adjusted (supports direct numbers and expressions like `*1.2` / `+0.5`), and recalculated Output/Delta rows. | Keyboard-first parity synced live with the graph handles. |
+
+### Credit Loss vs. PPNR (`ppnr_9q`)
+
+In CCAR, Credit Loss (`retail_credit_9q`, `cre_stress_9q`) and PPNR (`ppnr_9q`) form the two halves of Pre-Tax Net Income (`PPNR − Provision`). PPNR natively lives at business-line/GL cohort granularity (`business_line × legal_entity × product_line × quarter`) and tags revenue metrics (`nii`, `non_interest_income`, `ppnr`) with `polarity="higher_is_better"` while keeping expenses and deposit beta as `higher_is_worse`:
+
+![PPNR — Pre-Provision Net Revenue in Curve Studio](images/ppnr-curve-studio.png)
 
 ### Bottom (X) Axis
 The horizontal axis on Curve Studio, the Output Trajectory chart, and the inline matrix is **always** driven dynamically by the column tagged `role="time_axis"` (e.g., `quarter` → `Q1`–`Q9`, or `month` → `M1`–`M36` if a monthly model is loaded).
@@ -225,5 +232,8 @@ In Phase 2, swap `InProcessWorkerBackend` with `OcpPodWorkerBackend`:
 | **Provision** | Quarterly income-statement expense replenishing the reserve: `NCO_t + (ACL_t - ACL_{t-1})`. |
 | **NOI Haircut** | In CRE (`cre_stress_9q`), percent drop in a building's Net Operating Income (rent minus expenses), depressing collateral value and raising effective LGD. |
 | **RWA** *(Risk-Weighted Assets)* | Regulatory risk-scaled asset denominator used in capital ratios (e.g., CET1). |
+| **PPNR** *(Pre-Provision Net Revenue)* | Core earnings before credit losses (`NII + Non-Interest Income − Non-Interest Expense`). |
+| **NII** *(Net Interest Income)* | Interest earned on loans/assets minus interest paid on deposits and funding. |
+| **Deposit Beta** | Fraction of a market interest-rate increase passed through to depositors (higher beta compresses `NII` and `PPNR`). |
 | **Direct vs. Pro-Rata Allocation** | `direct` applies a value to every matching row (rates); `pro_rata` distributes a single top-down dollar total proportionally across matching sub-cohorts. |
 | **Attribution Waterfall** | Step-by-step bridge (`Base` → `+Layer 1` → `+Layer 2` → `Final`) isolating each adjustment's dollar impact and preventing double-counting. |

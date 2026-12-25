@@ -26,6 +26,7 @@ export interface ColumnMeta {
   weight_col: string | null;
   hierarchy: string | null;
   primary?: boolean;
+  polarity?: "higher_is_worse" | "higher_is_better";
 }
 
 export interface SchemaManifest {

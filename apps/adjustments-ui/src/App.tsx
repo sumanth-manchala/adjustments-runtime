@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
 import { Trash2, X } from "lucide-react";
-import { api, formatMetric } from "./api/client";
+import { api, formatMetric, isDeltaFavorable } from "./api/client";
 import type {
   AdjustmentRule,
   CommitResponse,
@@ -456,7 +456,7 @@ export default function App() {
                 </div>
                 <div className="kpi-card">
                   <div className="kpi-label">Total Delta</div>
-                  <div className={`kpi-value mono ${Math.abs(kpiDelta) < 1e-6 ? "" : kpiDelta > 0 ? "neg" : "pos"}`}>
+                  <div className={`kpi-value mono ${Math.abs(kpiDelta) < 1e-6 ? "" : isDeltaFavorable(kpiDelta, metricMeta?.polarity) ? "pos" : "neg"}`}>
                     {formatMetric(kpiDelta, metricMeta?.unit, true)}
                   </div>
                 </div>

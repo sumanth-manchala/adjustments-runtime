@@ -13,6 +13,7 @@ if str(RUNTIME_DIR) not in sys.path:
 from app.config import get_settings
 from app.iceberg.catalog import IcebergCatalogClient
 from examples.cre_loss_model import generate_cre_base
+from examples.ppnr_model import generate_ppnr_base
 from examples.retail_credit_model import generate_retail_credit_base
 
 
@@ -49,6 +50,19 @@ def seed_all(reset: bool = False) -> None:
         print(f"Table {cre_table} already exists (use --reset to recreate)")
 
     for s in client.list_snapshots(cre_table):
+        print(f"  - snapshot_id={s['snapshot_id']} ts={s['timestamp_ms']} op={s['operation']} rows={s['row_count']}")
+
+    # 3. PPNR — Pre-Provision Net Revenue (2 snapshots: Q3 baseline & Q4 refreshed run)
+    ppnr_table = f"{settings.iceberg_namespace}.ppnr_base"
+    if reset or not client.table_exists(ppnr_table):
+        p1 = generate_ppnr_base(seed=77, scale=1.0, rate_shift=1.0)
+        p2 = generate_ppnr_base(seed=77, scale=1.03, rate_shift=1.08)
+        client.write_table_snapshots(ppnr_table, [p1, p2], reset=reset)
+        print(f"Seeded {ppnr_table} ({p1.num_rows} rows x 2 snapshots)")
+    else:
+        print(f"Table {ppnr_table} already exists (use --reset to recreate)")
+
+    for s in client.list_snapshots(ppnr_table):
         print(f"  - snapshot_id={s['snapshot_id']} ts={s['timestamp_ms']} op={s['operation']} rows={s['row_count']}")
 
 

@@ -15,6 +15,7 @@ FieldRole = Literal[
 ]
 AggType = Literal["sum", "weighted_avg"]
 UnitType = Literal["usd", "pct", "bps", "count", "ratio"]
+PolarityType = Literal["higher_is_worse", "higher_is_better"]
 
 _VALID_ROLES = {
     "scenario_axis",
@@ -37,6 +38,7 @@ class ColumnMeta(BaseModel):
     weight_col: str | None = None
     hierarchy: str | None = None
     primary: bool = False
+    polarity: PolarityType = "higher_is_worse"
 
 
 class SchemaManifest(BaseModel):
@@ -65,6 +67,7 @@ def tag_field(
     weight_col: str | None = None,
     hierarchy: str | None = None,
     primary: bool = False,
+    polarity: PolarityType | None = None,
 ) -> pa.Field:
     """Create a PyArrow Field annotated with UTF-8 platform semantics metadata."""
     meta: dict[bytes, bytes] = {
@@ -81,6 +84,8 @@ def tag_field(
         meta[b"weight_col"] = weight_col.encode("utf-8")
     if hierarchy is not None:
         meta[b"hierarchy"] = hierarchy.encode("utf-8")
+    if polarity is not None:
+        meta[b"polarity"] = polarity.encode("utf-8")
     return pa.field(name, arrow_type, nullable=True, metadata=meta)
 
 
@@ -113,6 +118,11 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
             weight_col=meta.get("weight_col") or None,
             hierarchy=meta.get("hierarchy") or None,
             primary=meta.get("primary", "false").lower() == "true",
+            polarity=(
+                "higher_is_better"
+                if meta.get("polarity") == "higher_is_better"
+                else "higher_is_worse"
+            ),
         )
         manifest.columns[col.name] = col
         if role == "scenario_axis":

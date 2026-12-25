@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import type { Table } from "apache-arrow";
 import { AgGridReact } from "ag-grid-react";
 import { themeQuartz, type ColDef, type CellClickedEvent } from "ag-grid-community";
-import { formatMetric, formatPeriodLabel } from "../api/client";
+import { formatMetric, formatPeriodLabel, isDeltaFavorable } from "../api/client";
 import type { ColumnMeta } from "../api/types";
 
 interface ForecastGridProps {
@@ -159,7 +159,7 @@ export function ForecastGrid({
         cellStyle: (p): Record<string, string | number> => {
           const v = Number(p.value ?? 0);
           return {
-            color: Math.abs(v) < 1e-6 ? "#64748b" : v > 0 ? "#f87171" : "#34d399",
+            color: Math.abs(v) < 1e-6 ? "#64748b" : isDeltaFavorable(v, metricMeta?.polarity) ? "#34d399" : "#f87171",
             fontWeight: 600,
           };
         },
@@ -176,7 +176,7 @@ export function ForecastGrid({
         cellStyle: (p): Record<string, string | number> => {
           const v = Number(p.value ?? 0);
           return {
-            color: Math.abs(v) < 1e-6 ? "#64748b" : v > 0 ? "#f87171" : "#34d399",
+            color: Math.abs(v) < 1e-6 ? "#64748b" : isDeltaFavorable(v, metricMeta?.polarity) ? "#34d399" : "#f87171",
           };
         },
       },

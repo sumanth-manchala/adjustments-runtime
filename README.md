@@ -18,6 +18,10 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 ![Dynamic Multi-Model Schema — CRE Stress](docs/images/cre-dynamic-schema.png)
 *Switching to `cre_stress_9q` automatically replaces dimensions, curves, and scenario pills from `role="scenario_axis"` (here named `macro_scenario`, not `scenario`) and hides the `X-Axis (Time)` selector because CRE defines only one `time_axis`.*
 
+### PPNR — Pre-Provision Net Revenue (Polarity-Aware Earnings Model)
+![PPNR — Pre-Provision Net Revenue in Curve Studio](docs/images/ppnr-curve-studio.png)
+*The `ppnr_9q` model demonstrates the earnings half of CCAR (`PPNR = NII + Non-Interest Income − Non-Interest Expense`). Stressing `Deposit Beta ×1.25` (Q1–Q4) and adding a `+$40M` pro-rata `OpEx Overlay` (Q4) lowers PPNR (`-$686.75M → -$868.18M`, `-$181.43M`). Because `ppnr` carries `polarity="higher_is_better"`, negative deltas render **red** automatically across KPIs, the unified Output Impact chip, waterfall bars, and AG Grid.*
+
 ### SR 11-7 Review & Publish Flow (Mutable Drafts & Immutable Commits)
 ![SR 11-7 Review & Publish Flow](docs/images/review-publish-modal.png)
 *Modelers can save mutable work-in-progress drafts (`adj_drafts`) to PostgreSQL or publish immutable SR 11-7 commits (`adj_sets`) pinned to the exact Iceberg `snapshot_id` and `stack_hash`.*
@@ -60,9 +64,10 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 - **Corporate-network safe:** Uses standard HTTP polling (`GET /api/sessions/{id}/status`) and binary HTTP Arrow IPC streams—no WebSockets or SSE required.
 - **No model-side WASM:** Model teams keep their existing Python libraries and validated Docker images; the UI handles dynamic rendering strictly from Arrow field metadata.
 - **Six explicit PyArrow roles:** `scenario_axis`, `dimension`, `time_axis` (supports multiple time axes per model!), `input_metric`, `output_metric`, and `internal`.
-- **Two distinct sample models prove zero hardcoding:**
+- **Three distinct sample models prove zero hardcoding:**
   - `retail_credit_9q` (`scenario` as `scenario_axis`, **`quarter` + `projection_year`** as multiple `time_axes`, `product`, `fico_band`, `vintage`, `region`) — 9-quarter recursive PD/LGD/Prepay → balance runoff → NCO → 4Q forward ACL → Provision.
   - `cre_stress_9q` (`macro_scenario` as `scenario_axis`, `quarter` as single `time_axis`, `property_type`, `metro_tier`, `ltv_bucket`) — CRE stress model with NOI haircut → effective LGD → Expected Loss & RWA impact.
+  - `ppnr_9q` (`scenario` as `scenario_axis`, `quarter` + `projection_year` as multiple `time_axes`, `business_line`, `legal_entity`, `product_line`) — PPNR earnings model (`NII + Fees − OpEx`) with polarity-aware delta coloring (`higher_is_better` vs. `higher_is_worse`).
 - **Shared PostgreSQL:** Hosts both runtime tables (`adj_sessions`, `adj_drafts`, `adj_sets`, `adj_audit_events`) and the PyIceberg `SqlCatalog` (`iceberg_tables`, `iceberg_namespace_properties`).
 
 ---
@@ -75,7 +80,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
 | `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
-| `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
+| `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
 | `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
 | `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** featuring interactive SVG curve handles + shaper bar, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History modal, and TanStack Query polling. |
 | `docs/architecture.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, glossary, screenshots, and Phase 2 OpenShift blueprint. |

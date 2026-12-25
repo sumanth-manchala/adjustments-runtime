@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { Table } from "apache-arrow";
 import * as echarts from "echarts";
-import { formatMetric, formatPeriodLabel } from "../api/client";
+import { formatMetric, formatPeriodLabel, isDeltaFavorable } from "../api/client";
 import type { AttributionStep, ColumnMeta } from "../api/types";
 
 interface ChartsPanelProps {
@@ -173,12 +173,14 @@ export function ChartsPanel({
         helper.push(0);
         barVals.push({ value: s.value, itemStyle: { color: "#3b82f6" } });
       } else {
+        const good = isDeltaFavorable(s.delta, metricMeta.polarity);
+        const barColor = good ? "#10b981" : "#ef4444";
         if (s.delta >= 0) {
           helper.push(running);
-          barVals.push({ value: s.delta, itemStyle: { color: "#ef4444" } });
+          barVals.push({ value: s.delta, itemStyle: { color: barColor } });
         } else {
           helper.push(running + s.delta);
-          barVals.push({ value: Math.abs(s.delta), itemStyle: { color: "#10b981" } });
+          barVals.push({ value: Math.abs(s.delta), itemStyle: { color: barColor } });
         }
         running = s.value;
       }
@@ -203,7 +205,7 @@ export function ChartsPanel({
             if (!step) return "";
             const pct = Math.abs(baseTotal) > 1e-12 ? (step.delta / Math.abs(baseTotal)) * 100 : 0;
             if (step.type === "delta") {
-              const color = step.delta >= 0 ? "#f87171" : "#34d399";
+              const color = isDeltaFavorable(step.delta, metricMeta.polarity) ? "#34d399" : "#f87171";
               return [
                 `<div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">Layer #${idx}: ${step.label}</div>`,
                 `<div>Cumulative Delta: <strong style="color:${color};">${formatMetric(step.delta, unit, true)}</strong> (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}% vs base)</div>`,
@@ -292,7 +294,7 @@ export function ChartsPanel({
           <span className="panel-title">Output Impact · {metricMeta?.label ?? "Output"}</span>
           <span className="panel-subtitle">Both charts update live from active input tweaks</span>
         </div>
-        <span className={`chip mono ${Math.abs(totalDelta) < 1e-6 ? "" : totalDelta > 0 ? "chip-neg" : "chip-pos"}`}>
+        <span className={`chip mono ${Math.abs(totalDelta) < 1e-6 ? "" : isDeltaFavorable(totalDelta, metricMeta?.polarity) ? "chip-pos" : "chip-neg"}`}>
           {formatMetric(baseVal, metricMeta?.unit)} → {formatMetric(finalVal, metricMeta?.unit)} ({formatMetric(totalDelta, metricMeta?.unit, true)})
         </span>
       </div>

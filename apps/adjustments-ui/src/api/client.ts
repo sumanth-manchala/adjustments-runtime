@@ -144,6 +144,10 @@ export function formatPeriodLabel(val: string | number, timeAxisName: string): s
   return s;
 }
 
+export function isDeltaFavorable(delta: number, polarity?: string | null): boolean {
+  return polarity === "higher_is_better" ? delta > 0 : delta < 0;
+}
+
 export function formatMetric(value: number, unit: string | null | undefined, signed = false): string {
   if (!Number.isFinite(value)) return "—";
   const sign = signed && value > 0 ? "+" : value < 0 ? "-" : "";

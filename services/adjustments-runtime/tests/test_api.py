@@ -36,8 +36,10 @@ def test_health_and_models(client: TestClient):
     models = {m["model_id"]: m for m in models_r.json()}
     assert "retail_credit_9q" in models
     assert "cre_stress_9q" in models
+    assert "ppnr_9q" in models
     assert len(models["retail_credit_9q"]["snapshots"]) == 2
     assert len(models["cre_stress_9q"]["snapshots"]) == 2
+    assert len(models["ppnr_9q"]["snapshots"]) == 2
 
 
 def test_retail_recursive_cascade_and_arrow_ipc(client: TestClient):
@@ -280,6 +282,59 @@ def test_second_model_cre_generic_schema(client: TestClient):
     ind_delta = df.loc[df["property_type"] == "Industrial", "expected_loss_delta"].iloc[0]
     assert office_delta > 0
     assert abs(ind_delta) < 1e-9
+
+
+def test_third_model_ppnr_polarity_and_math(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "ppnr_9q"}).json()
+    sid = sess["session_id"]
+
+    schema = client.get(f"/api/sessions/{sid}/schema").json()
+    cols = schema["manifest"]["columns"]
+    assert schema["manifest"]["scenario_axis"]["name"] == "scenario"
+    assert [t["name"] for t in schema["manifest"]["time_axes"]] == ["quarter", "projection_year"]
+    assert cols["ppnr"]["polarity"] == "higher_is_better"
+    assert cols["nii"]["polarity"] == "higher_is_better"
+    assert cols["non_interest_expense"]["polarity"] == "higher_is_worse"
+
+    rules = [
+        {
+            "id": "ppnr1",
+            "name": "Deposit Beta x1.25 (Q1-Q4)",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "quarter": [1, 2, 3, 4]},
+            "target_metric": "deposit_beta",
+            "operation": "multiply",
+            "value": 1.25,
+            "allocation": "direct",
+            "rationale": "Faster deposit repricing",
+        },
+        {
+            "id": "ppnr2",
+            "name": "OpEx Overlay +$40M (Q4)",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "quarter": [4]},
+            "target_metric": "opex_overlay",
+            "operation": "add",
+            "value": 40.0,
+            "allocation": "pro_rata",
+            "rationale": "Legal / OpRisk stress",
+        },
+    ]
+    q_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "rules": rules,
+            "group_by": [],
+            "filters": {"scenario": ["Severely Adverse"]},
+            "metrics": ["nii", "non_interest_expense", "ppnr"],
+        },
+    )
+    assert q_r.status_code == 200
+    df = _parse_arrow(q_r.content).to_pandas()
+    # Higher deposit beta reduces NII; +40M OpEx overlay raises expenses by exactly +40M
+    assert df["nii_delta"].iloc[0] < 0
+    assert abs(df["non_interest_expense_delta"].iloc[0] - 40.0) < 1e-6
+    assert abs(df["ppnr_delta"].iloc[0] - (df["nii_delta"].iloc[0] - 40.0)) < 1e-6
 
 
 def test_invalid_column_rejected(client: TestClient):
