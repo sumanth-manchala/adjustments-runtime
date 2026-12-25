@@ -87,6 +87,10 @@ On every state change, the UI runs three parallel DuckDB roll-ups over the cache
 
 ## 3. Curve Studio UX & Graph-to-Cube Design
 
+![Curve Studio — Animated Stageshow Walkthrough](images/curve-studio-demo.gif)
+
+*Animated Stageshow walkthrough ([MP4](images/curve-studio-demo.mp4)) — also runnable interactively via **Watch walkthrough** in the top bar or standalone at `/?demo=stageshow` (`&theme=dark` for dark mode, `&capture=1` for bare stage capture). Re-film anytime with `pixi run film-demo` (`scripts/film_demo.mjs`); see [`apps/adjustments-ui/src/components/REHEARSAL.md`](../apps/adjustments-ui/src/components/REHEARSAL.md) for gate results.*
+
 ![Curve Studio Architecture in Action](images/curve-studio-retail.png)
 
 Curve Studio (`apps/adjustments-ui`) provides an interactive, graph-first workspace backed directly by the Arrow schema roles:

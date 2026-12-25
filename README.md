@@ -8,6 +8,14 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 ---
 
+## Interactive Curve Studio Walkthrough
+
+![Curve Studio — Animated Stageshow Walkthrough](docs/images/curve-studio-demo.gif)
+
+*Rehearsed and filmed with [`stageshow`](.agents/skills/stageshow/) (`REHEARSAL.md` passing light, dark, wide, compact phone, and state gates): applies a `×1.25 Mid` PD shock across Q1–Q4 (`\$268.12M → \$292.06M`), layers a `+$25M Q4` pro-rata NCO overlay (`\$317.06M`), publishes an immutable **SR 11-7** commit pinned to Iceberg, and resets cleanly back to baseline. Also available as a retina 2× video ([curve-studio-demo.mp4](docs/images/curve-studio-demo.mp4)), inside the app via **Watch walkthrough**, or standalone at `http://localhost:5173/?demo=stageshow` (`/?demo=stageshow&theme=dark` for dark mode).*
+
+---
+
 ## Screenshots
 
 ### Curve Studio — Retail Credit Loss (Interactive Graph Shaping + Live Overlays)
@@ -79,12 +87,13 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `pixi.toml`, `pixi.lock` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`) and task runner. |
 | `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
 | `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
+| `scripts/film_demo.mjs` | Reproducible Playwright + `ffmpeg` filming script (`pixi run film-demo`) capturing the standalone Stageshow walkthrough into `docs/images/curve-studio-demo.{gif,mp4}`. |
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
 | `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
 | `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
-| `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** designed with the **`stageshow`** skill (`FinanceLook` light default + `ConsoleLook` dark toggle, 3-column sidebar app anatomy, `src/kit/` interactive cursor walkthrough modal, SVG curve handles, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History). |
+| `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** designed with the **`stageshow`** skill (`FinanceLook` light default + `ConsoleLook` dark toggle, 3-column sidebar app anatomy, unified `CurveStudioStageshow.tsx` + `REHEARSAL.md` wired into both **Watch walkthrough** modal and `/?demo=stageshow`, SVG curve handles, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History). |
 | `.agents/skills/stageshow/`, `skills-lock.json` | Installed [`benjitaylor/skills` (`stageshow`)](https://github.com/benjitaylor/skills) agent skill used to design the UI and animated walkthrough. |
-| `docs/architecture.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, glossary, screenshots, and Phase 2 OpenShift blueprint. |
+| `docs/architecture.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, glossary, animated walkthrough (`curve-studio-demo.{gif,mp4}`), screenshots, and Phase 2 OpenShift blueprint. |
 
 ---
 

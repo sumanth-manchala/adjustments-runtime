@@ -19,8 +19,9 @@ __pycache__/
 .ruff_cache/
 
 # Node / Vite frontend build artifacts
-apps/adjustments-ui/node_modules/
+**/node_modules/
 apps/adjustments-ui/dist/
+shots/
 
 # OS & logs
 .DS_Store
