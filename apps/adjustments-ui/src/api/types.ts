@@ -18,18 +18,21 @@ export interface ModelInfo {
 export interface ColumnMeta {
   name: string;
   dtype: string;
-  role: "dimension" | "time_axis" | "input_metric" | "output_metric" | "internal";
+  role: "scenario_axis" | "dimension" | "time_axis" | "input_metric" | "output_metric" | "internal";
   label: string;
   editable: boolean;
   unit: "usd" | "pct" | "bps" | "count" | "ratio" | null;
   agg: "sum" | "weighted_avg" | null;
   weight_col: string | null;
   hierarchy: string | null;
+  primary?: boolean;
 }
 
 export interface SchemaManifest {
+  scenario_axis: ColumnMeta | null;
   dimensions: ColumnMeta[];
   time_axis: ColumnMeta | null;
+  time_axes: ColumnMeta[];
   input_metrics: ColumnMeta[];
   output_metrics: ColumnMeta[];
   columns: Record<string, ColumnMeta>;
@@ -89,6 +92,27 @@ export interface AttributionResponse {
   session_id: string;
   target_metric: string;
   steps: AttributionStep[];
+}
+
+export interface DraftResponse {
+  id: string;
+  session_id: string;
+  model_id: string;
+  snapshot_id: string;
+  name: string;
+  notes: string;
+  updated_by: string;
+  stack_hash: string;
+  rules: AdjustmentRule[];
+  summary: {
+    target_metric: string;
+    base_value: number;
+    final_value: number;
+    total_delta: number;
+    rule_count: number;
+  };
+  created_at: string;
+  updated_at: string;
 }
 
 export interface CommitResponse {

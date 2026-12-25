@@ -3,6 +3,7 @@ import type {
   AdjustmentRule,
   AttributionResponse,
   CommitResponse,
+  DraftResponse,
   EvaluateResponse,
   ModelInfo,
   SchemaResponse,
@@ -87,6 +88,31 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  saveDraft: (
+    sessionId: string,
+    payload: {
+      draft_id?: string | null;
+      name: string;
+      notes: string;
+      updated_by: string;
+      rules: AdjustmentRule[];
+      target_metric: string;
+      filters: Record<string, (string | number)[]>;
+    },
+  ) =>
+    jsonFetch<DraftResponse>(`/api/sessions/${sessionId}/drafts`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listDrafts: (modelId: string) =>
+    jsonFetch<DraftResponse[]>(`/api/models/${modelId}/drafts`),
+
+  deleteDraft: (draftId: string) =>
+    jsonFetch<{ deleted: boolean; id: string }>(`/api/drafts/${draftId}`, {
+      method: "DELETE",
+    }),
+
   commit: (
     sessionId: string,
     payload: {
@@ -106,6 +132,17 @@ export const api = {
   listCommits: (modelId: string) =>
     jsonFetch<CommitResponse[]>(`/api/models/${modelId}/commits`),
 };
+
+export function formatPeriodLabel(val: string | number, timeAxisName: string): string {
+  const s = String(val);
+  if (typeof val === "number" || /^\d+$/.test(s)) {
+    const low = timeAxisName.toLowerCase();
+    if (low.includes("quarter")) return `Q${s}`;
+    if (low.includes("month")) return `M${s}`;
+    if (low.includes("year")) return `Y${s}`;
+  }
+  return s;
+}
 
 export function formatMetric(value: number, unit: string | null | undefined, signed = false): string {
   if (!Number.isFinite(value)) return "—";

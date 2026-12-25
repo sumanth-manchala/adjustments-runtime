@@ -14,15 +14,17 @@ from app.api.schemas import (
     CommitRequest,
     CommitResponse,
     CreateSessionRequest,
+    DraftResponse,
     EvaluateRequest,
     EvaluateResponse,
     ModelInfo,
     QueryRequest,
+    SaveDraftRequest,
     SchemaResponse,
     SessionResponse,
     SnapshotInfo,
 )
-from app.db.models import AdjustmentSetRecord, AuditEventRecord, SessionRecord, utc_now
+from app.db.models import AdjustmentSetRecord, AuditEventRecord, DraftRecord, SessionRecord, utc_now
 
 router = APIRouter(prefix="/api", tags=["adjustments"])
 
@@ -345,6 +347,138 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
         summary=summary,
         created_at=adj_rec.created_at,
     )
+
+
+@router.post("/sessions/{session_id}/drafts", response_model=DraftResponse)
+def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> DraftResponse:
+    rec = _get_session_or_404(request, session_id)
+    model = request.app.state.registry.get(rec.model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail=f"Model '{rec.model_id}' not found")
+    worker = request.app.state.worker
+    SessionLocal = request.app.state.session_factory
+
+    eval_res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules)
+    metric = body.target_metric or model.primary_metric
+    steps = worker.compute_attribution(
+        rec.model_id,
+        int(rec.snapshot_id),
+        rules=body.rules,
+        target_metric=metric,
+        filters=body.filters,
+    )
+    summary = {
+        "target_metric": metric,
+        "base_value": steps[0]["value"] if steps else 0.0,
+        "final_value": steps[-1]["value"] if steps else 0.0,
+        "total_delta": steps[-1]["delta"] if steps else 0.0,
+        "rule_count": len([r for r in body.rules if r.enabled]),
+    }
+    rules_payload = [r.model_dump() for r in body.rules]
+
+    with SessionLocal() as db:
+        draft: DraftRecord | None = None
+        if body.draft_id:
+            draft = db.get(DraftRecord, body.draft_id)
+        if draft is None:
+            draft = DraftRecord(
+                id=uuid.uuid4().hex[:16],
+                session_id=rec.id,
+                model_id=rec.model_id,
+                snapshot_id=int(rec.snapshot_id),
+                name=body.name,
+                notes=body.notes,
+                updated_by=body.updated_by,
+                rules_json=json.dumps(rules_payload),
+                stack_hash=eval_res.stack_hash,
+                summary_json=json.dumps(summary),
+            )
+            db.add(draft)
+            event_type = "DRAFT_CREATED"
+        else:
+            draft.session_id = rec.id
+            draft.snapshot_id = int(rec.snapshot_id)
+            draft.name = body.name
+            draft.notes = body.notes
+            draft.updated_by = body.updated_by
+            draft.rules_json = json.dumps(rules_payload)
+            draft.stack_hash = eval_res.stack_hash
+            draft.summary_json = json.dumps(summary)
+            draft.updated_at = utc_now()
+            event_type = "DRAFT_UPDATED"
+
+        db.add(
+            AuditEventRecord(
+                session_id=rec.id,
+                event_type=event_type,
+                actor=body.updated_by,
+                payload_json=json.dumps({
+                    "draft_id": draft.id,
+                    "name": draft.name,
+                    "snapshot_id": str(rec.snapshot_id),
+                    "stack_hash": eval_res.stack_hash,
+                }),
+            )
+        )
+        db.commit()
+        db.refresh(draft)
+
+    return DraftResponse(
+        id=draft.id,
+        session_id=draft.session_id,
+        model_id=draft.model_id,
+        snapshot_id=str(draft.snapshot_id),
+        name=draft.name,
+        notes=draft.notes,
+        updated_by=draft.updated_by,
+        stack_hash=draft.stack_hash,
+        rules=body.rules,
+        summary=summary,
+        created_at=draft.created_at,
+        updated_at=draft.updated_at,
+    )
+
+
+@router.get("/models/{model_id}/drafts", response_model=list[DraftResponse])
+def list_model_drafts(request: Request, model_id: str) -> list[DraftResponse]:
+    SessionLocal = request.app.state.session_factory
+    with SessionLocal() as db:
+        rows = (
+            db.query(DraftRecord)
+            .filter(DraftRecord.model_id == model_id)
+            .order_by(DraftRecord.updated_at.desc())
+            .limit(50)
+            .all()
+        )
+        return [
+            DraftResponse(
+                id=r.id,
+                session_id=r.session_id,
+                model_id=r.model_id,
+                snapshot_id=str(r.snapshot_id),
+                name=r.name,
+                notes=r.notes,
+                updated_by=r.updated_by,
+                stack_hash=r.stack_hash,
+                rules=json.loads(r.rules_json),
+                summary=json.loads(r.summary_json),
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+            for r in rows
+        ]
+
+
+@router.delete("/drafts/{draft_id}")
+def delete_draft(request: Request, draft_id: str) -> dict[str, Any]:
+    SessionLocal = request.app.state.session_factory
+    with SessionLocal() as db:
+        draft = db.get(DraftRecord, draft_id)
+        if draft is None:
+            raise HTTPException(status_code=404, detail=f"Draft '{draft_id}' not found")
+        db.delete(draft)
+        db.commit()
+    return {"deleted": True, "id": draft_id}
 
 
 @router.get("/models/{model_id}/commits", response_model=list[CommitResponse])

@@ -26,12 +26,13 @@ class RetailCreditModel(AdjustmentModel):
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("scenario", pa.string(), role="dimension", label="Scenario", hierarchy="scenario"),
+            tag_field("scenario", pa.string(), role="scenario_axis", label="Scenario", hierarchy="scenario"),
             tag_field("product", pa.string(), role="dimension", label="Product", hierarchy="portfolio.product"),
             tag_field("fico_band", pa.string(), role="dimension", label="FICO Band", hierarchy="credit.fico_band"),
             tag_field("vintage", pa.string(), role="dimension", label="Vintage", hierarchy="cohort.vintage"),
             tag_field("region", pa.string(), role="dimension", label="Region", hierarchy="geo.region"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter"),
+            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
+            tag_field("projection_year", pa.string(), role="time_axis", label="Projection Year"),
             # Editable input assumptions
             tag_field(
                 "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
@@ -149,6 +150,7 @@ class RetailCreditModel(AdjustmentModel):
             "vintage": adj["vintage"].astype(str),
             "region": adj["region"].astype(str),
             "quarter": adj["quarter"].astype(np.int32),
+            "projection_year": adj["quarter"].astype(int).map(lambda q: f"Y{(q - 1) // 4 + 1}"),
             "pd": pd_mat.reshape(-1),
             "lgd": lgd_mat.reshape(-1),
             "prepay_rate": prepay_mat.reshape(-1),

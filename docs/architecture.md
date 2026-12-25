@@ -1,28 +1,118 @@
 # Architecture & Phase 2 OpenShift Blueprint
 
-This document covers the internal contracts of `adjustments-runtime` and how Phase 1 evolves into a multi-tenant OpenShift (OCP) deployment without changing the UI, REST/Arrow API, metadata DB schema, or model team SDK.
+This document covers the internal contracts of `adjustments-runtime`—including the **PyArrow schema roles**, **Cohort Cube & roll-up mechanics**, **Curve Studio UX design**, **SR 11-7 attribution**, and how Phase 1 evolves into a multi-tenant **OpenShift (OCP)** deployment without changing the UI, REST/Arrow API, metadata DB schema, or model team SDK.
 
 ---
 
-## 1. Arrow Schema Metadata Contract
+## 1. Arrow Schema Metadata Contract & PyArrow Field Roles
 
 Every `AdjustmentModel.describe()` returns a `pyarrow.Schema` whose fields carry UTF-8 metadata tags written via `adjust_sdk.tag_field(...)`:
 
 | Metadata Key | Values | Purpose |
 | :--- | :--- | :--- |
-| `role` | `dimension` · `time_axis` · `input_metric` · `output_metric` · `internal` | Drives UI filter bars, group-by selectors, editable rule dropdowns, and internal helper columns excluded from user pivoting. |
+| `role` | `scenario_axis` · `dimension` · `time_axis` · `input_metric` · `output_metric` · `internal` | Drives scenario pills, filter bars, group-by selectors, X-axis switchers, editable curves/inputs, output charts, and internal helper columns excluded from user pivoting. |
+| `primary` | `"true"` · `"false"` | Marks the default `time_axis` when a model defines multiple time axes (e.g., `quarter` over `projection_year`). |
 | `label` | Display string | Human-readable label shown in grid headers, charts, and dropdowns. |
-| `editable` | `"true"` · `"false"` | Controls whether `AdjustmentRule`s may target the column. |
+| `editable` | `"true"` · `"false"` | Controls whether `AdjustmentRule`s (and Curve Studio handles) may target the column. |
 | `unit` | `usd` · `pct` · `bps` · `count` · `ratio` | Formatting rule in AG Grid cells and Apache ECharts tooltips/axes. |
 | `agg` | `sum` · `weighted_avg` | Aggregation formula emitted by DuckDB during dynamic roll-ups. |
-| `weight_col` | Column name | Numerator weighting column used when `agg == "weighted_avg"` (`SUM(metric * weight_col) / NULLIF(SUM(weight_col), 0)`) and fallback weight for `pro_rata` allocation. |
+| `weight_col` | Column name | Weighting column used when `agg == "weighted_avg"` (`SUM(metric * weight_col) / NULLIF(SUM(weight_col), 0)`) and fallback weight for `pro_rata` allocation. |
 | `hierarchy` | Dotted path (e.g. `portfolio.product`) | Optional hierarchy hint for future drill-down navigation. |
 
-`extract_schema_manifest()` decodes PyArrow's `bytes` metadata safely into a typed Pydantic `SchemaManifest`, returned alongside distinct `dimension_values` by `GET /api/sessions/{id}/schema`.
+`extract_schema_manifest()` (`packages/adjust-sdk/adjust_sdk/schema.py`) decodes PyArrow's `bytes` metadata safely into a typed Pydantic `SchemaManifest`, returned alongside distinct `dimension_values` by `GET /api/sessions/{id}/schema`.
+
+### PyArrow Table Roles Explained
+
+Every column in a model's Arrow output table carries **exactly one `role`**:
+
+| Role | Typical Arrow Type | Purpose & Runtime Behavior | UI Rendering | Examples (`retail_credit_9q` / `cre_stress_9q`) |
+| :--- | :--- | :--- | :--- | :--- |
+| `scenario_axis` | `pa.string()` | Mutually exclusive scenario axis (values must never be summed together). Distinct values extracted dynamically via DuckDB `SELECT DISTINCT`. | Renders as single-select pills regardless of column name, and auto-scopes new adjustment rules. | `scenario` / `macro_scenario` |
+| `dimension` | `pa.string()` | Categorical slicing & grouping axis. Distinct values are extracted dynamically via DuckDB `SELECT DISTINCT` from the pinned Iceberg snapshot. | Populates filter dropdowns (`All` + values), `Group Rows By` selector, and rule slice selectors. | `product`, `fico_band`, `vintage`, `region` / `property_type`, `metro_tier`, `ltv_bucket` |
+| `time_axis` | `pa.int32()` or `pa.string()` | Ordered forecast period axis. **Multiple `time_axis` columns are supported per model** (`manifest.time_axes`); set `primary=True` on the default. | Drives the **bottom (X) axis** on Curve Studio, Output Trajectory, matrix columns (`Q1`–`Q9` or `Y1`–`Y3`), and shows an `X-Axis (Time)` switcher when >1 exist. | `quarter` (primary) + `projection_year` (`Y1`–`Y3`) / `quarter` |
+| `input_metric` | `pa.float64()` | Model assumption or overlay that feeds downstream equations. When `editable=True`, `apply_rules_to_dataframe()` allows rules to target it. | Populates **Input Curve** selector in Curve Studio and Editable Metric dropdown in Precision Form. Rolled up using `agg` (`weighted_avg` for rates, `sum` for `$` overlays). | `pd`, `lgd`, `prepay_rate`, `nco_overlay` / `pd`, `lgd`, `noi_haircut`, `loss_overlay` |
+| `output_metric` | `pa.float64()` | Computed forecast metric produced by `evaluate()`. Never directly mutated by rules—only changes when upstream `input_metric` values change. | Populates KPI cards, Output Trajectory chart, SR 11-7 attribution waterfall, and read-only matrix rows. Defaults to `model.primary_metric`. | `start_balance`, `default_balance`, `prepay_balance`, `end_balance`, `nco`, `acl`, `provision` / `ead`, `default_ead`, `expected_loss`, `rwa_impact` |
+| `internal` | `pa.float64()` | Helper columns required inside the engine (e.g., calibration factors or base pro-rata allocation weights) that should not clutter user menus. | Hidden from filter bars, `Group Rows By`, and metric pickers; still present in the Arrow table for `weight_col` lookups and allocation. | `nco_weight` / `el_weight` |
+
+> **Implemented (`scenario_axis` + Multiple `time_axes`):**  
+> `cre_stress_9q` uses `macro_scenario` (not `scenario`) tagged with `role="scenario_axis"`, and `retail_credit_9q` exposes both `quarter` (`primary=True`) and `projection_year` (`"Y1"`, `"Y2"`, `"Y3"`) as `role="time_axis"`. Both the DuckDB query engine and React UI adapt automatically with zero hardcoded column names.
 
 ---
 
-## 2. Adjustment Rule Stack & SR 11-7 Attribution
+## 2. Cohort Cube Architecture & Roll-Up Mechanics
+
+### Why Not Always 9 Quarters?
+For official Federal Reserve CCAR / DFAST reporting (`FR Y-14A`), the supervisory planning horizon is **9 quarters (`Q1`–`Q9`)**. However, a generic platform never hardcodes `9`:
+- **ACL / Reserve look-ahead:** Calculating `Q9` reserves often requires forecasting `Q10`–`Q13` (or full loan lifetime) internally.
+- **Monthly delinquency models:** Retail models often forecast `M1`–`M27` monthly roll-rates before aggregating to quarters.
+- **Other exercises:** CECL / IFRS 9 runs up to 120 quarters (30-year mortgages), strategic capital planning runs 12–20 quarters, and liquidity stress tests mix daily/weekly/monthly buckets.
+
+### Physical Storage: Sparse Columnar Table (Not a Dense Tensor)
+A "6-dimensional hypercube" (`Scenario × Quarter × Product × FICO × Vintage × Region`) is stored physically as a **flat, sparse columnar table** (Parquet in Apache Iceberg → Apache Arrow in RAM):
+- **Dimension columns** act as the cell coordinates.
+- **Measure columns** hold the rolled-up cohort payload (`start_balance`, `pd`, `lgd`, `prepay_rate`, `originations`, `calib_factor`).
+- One row = one populated cohort cell (empty intersections are omitted).
+
+At typical CCAR scale:
+- **Loan-level PySpark output:** ~10M loans × 9Q × 3 scenarios = **270M rows** (~50 GB; 30–60 min per run).
+- **Cohort Cube:** **50k–500k populated cells** (~10–80 MB in RAM as dictionary-compressed Arrow buffers; ~10–50 ms per vectorized evaluation).
+- **Sample `retail_credit_9q` cube:** `3 scenarios × 9 quarters × 3 products × 3 FICO × 3 vintages × 4 regions` = **2,916 cells**.
+
+### Exactness Without Loan-Level Re-Runs (`calib_factor`)
+Because $\sum (PD_i \cdot LGD_i \cdot Bal_i) \neq \overline{PD} \cdot \overline{LGD} \cdot \sum Bal_i$ inside a heterogeneous bucket, PySpark computes a cell-level calibration factor once when building the cube:
+
+```text
+calib_factor = sum_loans(bal_i * pd_i * lgd_i) / (sum_loans(bal_i) * weighted_pd * weighted_lgd)
+```
+
+With zero adjustments applied, the cohort cube reproduces the exact PySpark loan-level total.
+
+### Cube Grain Design Rules
+1. **Include only dimensions needed** for risk homogeneity, regulatory schedules (`FR Y-14A`), or interactive slicing/tweaking.
+2. **Always bucket continuous variables** (`fico_band`, `ltv_bucket`, `dti_tier`)—never put raw `zip_code` or unbucketed credit scores on cube axes (avoids the curse of dimensionality).
+3. **Target 10k–500k populated cells** per snapshot for sub-100ms recalculation and DuckDB pivoting.
+
+### What "Roll-Up" Means & How the UI Triggers It
+**Roll-up** collapses unused finer dimensions into higher-level summary rows using metadata-driven aggregation:
+- **Additive dollars (`agg="sum"`):** `SUM(col)` (e.g., `Balance`, `NCO`, `Provision`).
+- **Rates (`agg="weighted_avg"`):** `SUM(col * weight_col) / NULLIF(SUM(weight_col), 0)` (e.g., a `$160M` prime pool at `1.0% PD` and `$40M` subprime pool at `5.0% PD` roll up to **`1.8%`**, *not* `3.0%`).
+
+On every state change, the UI runs three parallel DuckDB roll-ups over the cached Arrow tables:
+1. **Matrix view:** `group_by: [groupByDim, time_axis]` (e.g., `3 products × 9 quarters = 27 rows`).
+2. **Trajectory chart:** `group_by: [time_axis]` (collapses all portfolio dims → `9 rows`).
+3. **KPI & Attribution totals:** `group_by: []` (collapses all dims and periods → 1 scalar per layer).
+
+---
+
+## 3. Curve Studio UX & Graph-to-Cube Design
+
+![Curve Studio Architecture in Action](images/curve-studio-retail.png)
+
+Curve Studio (`apps/adjustments-ui`) provides an interactive, graph-first workspace backed directly by the Arrow schema roles:
+
+### What Curves & Charts Render Where
+| Panel | Driven By Role | What It Shows | Interaction |
+| :--- | :--- | :--- | :--- |
+| **Interactive Input Curve** *(left)* | `role="input_metric"` with `editable=True` | One active editable assumption at a time (e.g., `PD`, `LGD`, `Prepay Rate`, `NCO Overlay`, `NOI Haircut`): dashed `Base` curve vs. solid `Adjusted` curve with draggable handles. | Drag handles vertically, use keyboard `Tab` + `↑`/`↓` (`Shift` for 5×), or use quick range shapers (`×1.10`, `×1.25`, `+50 bps`, `Smooth Ramp`, parallel shift). |
+| **Output Trajectory** *(top right)* | `role="output_metric"` (defaults to `primary_metric`) | Downstream impact of all tweaks (e.g., `Net Charge-Offs`, `Provision`, `ACL`, `End Balance`, `Expected Loss`, `RWA Impact`): `Base` vs. `Adjusted` bars + `Delta` line. | Read-only live preview; switch output metric freely without losing input edits. |
+| **SR 11-7 Attribution Waterfall** *(bottom right)* | Active `output_metric` | Cumulative bridge: `Base` → each captured adjustment rule → `Final Adjusted`. | Mute/unmute layers to inspect isolated impact before publishing. |
+| **Inline Editable Matrix** *(bottom)* | Active `input_metric` + key `output_metric` | Tabular `Q1`–`Q9` view of Base, Editable Adjusted (supports direct numbers and expressions like `*1.2` / `+0.5`), and recalculated Output/Delta rows. | Keyboard-first parity synced live with the graph handles. |
+
+### Bottom (X) Axis
+The horizontal axis on Curve Studio, the Output Trajectory chart, and the inline matrix is **always** driven dynamically by the column tagged `role="time_axis"` (e.g., `quarter` → `Q1`–`Q9`, or `month` → `M1`–`M36` if a monthly model is loaded).
+
+### Translating an Aggregated Curve Drag Into Cohort Rules
+When a modeler views an aggregated slice (e.g., `Auto · PD`, rolling up `FICO × Vintage × Region`) and drags `Q3` from `3.90%` to `4.68%`:
+1. **Rate / `weighted_avg` inputs (`pd`, `lgd`, `prepay_rate`, `noi_haircut`):** Convert the drag into a **multiplicative ratio** (`target / current = 1.20×`) applied across every matching leaf cohort in that slice. This preserves the real risk spread between `<660` and `720+` FICO instead of flattening everyone to the same rate.
+2. **Additive dollar overlays (`nco_overlay`, `loss_overlay`):** Convert the drag delta (e.g., `+$25M`) into an **`add` rule with `allocation="pro_rata"`**, splitting the total proportionally across all matching sub-cohorts so totals reconcile exactly.
+3. **Auto-captured diff ledger + accessibility parity:** Consecutive drags on the same slice & contiguous quarters coalesce into clean `AdjustmentRule` items (e.g., `Auto · PD · Q2–Q5: ×1.25`). Non-mouse users have exact parity through keyboard-focusable handle sliders, inline matrix cells, and the **Precision Form** tab.
+4. **Draft vs. Publish lifecycle:** Experimental edits live in a sandbox (with Undo/Redo), can be saved as mutable WIP drafts (`adj_drafts` via `POST /api/sessions/{id}/drafts`) to resume later, or published via **Review & Publish** as immutable SR 11-7 commits (`adj_sets` via `POST /api/sessions/{id}/commit`) pinned to the exact Iceberg `snapshot_id`.
+
+![SR 11-7 Review & Publish Modal](images/review-publish-modal.png)
+
+---
+
+## 4. Adjustment Rule Stack & SR 11-7 Attribution
 
 Adjustments are represented as an **immutable, ordered list** of `AdjustmentRule` objects rather than duplicated datasets:
 
@@ -54,7 +144,7 @@ Adjustments are represented as an **immutable, ordered list** of `AdjustmentRule
 
 ---
 
-## 3. DuckDB Zero-Copy Pivot & Binary Arrow IPC
+## 5. DuckDB Zero-Copy Pivot & Binary Arrow IPC
 
 `POST /api/sessions/{id}/query` separates **exploration** (pivoting/filtering/re-charting) from **re-evaluation** (running the model):
 
@@ -67,7 +157,7 @@ For cubes below ~15–20 MB, the UI can optionally pivot locally in DuckDB-WASM;
 
 ---
 
-## 4. Phase 2 OpenShift (OCP) Blueprint
+## 6. Phase 2 OpenShift (OCP) Blueprint
 
 Phase 1 isolates worker lifecycle behind the `WorkerBackend` protocol (`services/adjustments-runtime/app/worker/protocol.py`):
 
@@ -112,3 +202,28 @@ In Phase 2, swap `InProcessWorkerBackend` with `OcpPodWorkerBackend`:
 4. **`restricted-v2` SCC compliance:** Both Sidecar and Model SDK must run under arbitrary non-root UIDs (GID `0`) and write sockets/buffers solely inside the mounted `emptyDir` with group-writable permissions (`0770`).
 5. **Cold-start mitigation:** Run an image pre-pull `DaemonSet` on the interactive adjustment node pool for active CCAR cycle images, and reap idle worker pods after a configurable TTL (transparently respawning and replaying saved `rules_json` if a user returns later).
 6. **Long-running evaluations (> 30s):** Extend `POST /evaluate` to optionally return `202 Accepted` with a `job_id` polled using the same corporate-proxy-safe pattern as session startup.
+
+---
+
+## Appendix: Risk Modeling & Overlays Glossary
+
+| Term | Plain-English Meaning |
+| :--- | :--- |
+| **CCAR / DFAST** | Annual Federal Reserve bank stress tests projecting losses, revenue, and capital over a 9-quarter supervisory horizon (`Baseline`, `Adverse`, `Severely Adverse`). |
+| **CECL / IFRS 9** | Accounting standards requiring up-front loss reserves covering expected future credit losses over a loan's remaining lifetime. |
+| **SR 11-7** | Federal Reserve Model Risk Management (MRM) guidance requiring reproducibility, rationale documentation, independent review, and audit trails for models and overlays. |
+| **PMA / Management Overlay** | Governed post-model adjustment compensating for regime shifts (remote work, rapid rate hikes), new portfolios, model limitations, breaking concentrations, or executive conservatism. |
+| **Cohort / Vintage** | Group of similar loans sharing key dimensions (e.g., `Auto × <660 FICO × 2024 vintage × West`). `Vintage` is the origination year/quarter. |
+| **PD** *(Probability of Default)* | Percentage of performing balance expected to default in a period. |
+| **LGD** *(Loss Given Default)* | Percentage of defaulted balance actually lost after collateral sale and recoveries. |
+| **EAD** *(Exposure at Default)* | Dollar balance owed at the moment of default (`Expected Loss = EAD × PD × LGD`). |
+| **Prepay Rate** | Percentage of performing balance paid off early (refinancing, payoff), shrinking future surviving balance without causing loss. |
+| **Balance Runoff** | Recursive roll-forward where `End Balance = Start Balance - Defaults - Prepayments + Originations`. Higher early `PD` shrinks surviving balance in later quarters. |
+| **`calib_factor`** | Cohort-level multiplier correcting aggregation bias so zero-adjustment cohort totals match exact loan-level PySpark totals. |
+| **NCO** *(Net Charge-Offs)* | Dollar credit losses booked in a quarter (`default_balance × lgd × calib_factor + nco_overlay`). |
+| **ACL** *(Allowance for Credit Losses)* | Balance-sheet reserve bucket held for upcoming expected losses (simplified as 4Q forward NCO in `retail_credit_9q`). |
+| **Provision** | Quarterly income-statement expense replenishing the reserve: `NCO_t + (ACL_t - ACL_{t-1})`. |
+| **NOI Haircut** | In CRE (`cre_stress_9q`), percent drop in a building's Net Operating Income (rent minus expenses), depressing collateral value and raising effective LGD. |
+| **RWA** *(Risk-Weighted Assets)* | Regulatory risk-scaled asset denominator used in capital ratios (e.g., CET1). |
+| **Direct vs. Pro-Rata Allocation** | `direct` applies a value to every matching row (rates); `pro_rata` distributes a single top-down dollar total proportionally across matching sub-cohorts. |
+| **Attribution Waterfall** | Step-by-step bridge (`Base` → `+Layer 1` → `+Layer 2` → `Final`) isolating each adjustment's dollar impact and preventing double-counting. |

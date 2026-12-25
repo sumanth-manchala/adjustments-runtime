@@ -54,8 +54,27 @@ def test_retail_recursive_cascade_and_arrow_ipc(client: TestClient):
     schema_r = client.get(f"/api/sessions/{sid}/schema")
     assert schema_r.status_code == 200
     schema_data = schema_r.json()
+    assert schema_data["manifest"]["scenario_axis"]["name"] == "scenario"
+    time_axis_names = [t["name"] for t in schema_data["manifest"]["time_axes"]]
+    assert time_axis_names == ["quarter", "projection_year"]
+    assert schema_data["manifest"]["time_axis"]["name"] == "quarter"
     dim_names = [d["name"] for d in schema_data["manifest"]["dimensions"]]
     assert "product" in dim_names and "fico_band" in dim_names
+    assert "scenario" not in dim_names
+
+    # Query grouped by secondary string time_axis (projection_year: Y1, Y2, Y3)
+    yr_r = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "group_by": ["projection_year"],
+            "filters": {"scenario": ["Severely Adverse"]},
+            "metrics": ["nco"],
+        },
+    )
+    assert yr_r.status_code == 200
+    yr_tbl = _parse_arrow(yr_r.content)
+    assert yr_tbl.num_rows == 3
+    assert set(yr_tbl.column("projection_year").to_pylist()) == {"Y1", "Y2", "Y3"}
 
     # Apply a Q2 PD shock on Auto <660 -> must cascade into Q3+ surviving balance and Q1+ provision
     rules = [
@@ -164,6 +183,45 @@ def test_pro_rata_overlay_attribution_and_commit(client: TestClient):
     final = steps[-1]["value"]
     assert abs((base + sum_deltas) - final) < 1e-4
 
+    # Save, update, list, and delete mutable draft
+    draft_r = client.post(
+        f"/api/sessions/{sid}/drafts",
+        json={
+            "name": "WIP Auto Shock",
+            "notes": "Initial curve tweak",
+            "updated_by": "test-modeler",
+            "rules": rules[:1],
+            "target_metric": "nco",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert draft_r.status_code == 200
+    draft_id = draft_r.json()["id"]
+
+    upd_r = client.post(
+        f"/api/sessions/{sid}/drafts",
+        json={
+            "draft_id": draft_id,
+            "name": "WIP Auto + Mortgage",
+            "notes": "Added pro-rata overlay",
+            "updated_by": "test-modeler",
+            "rules": rules,
+            "target_metric": "nco",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert upd_r.status_code == 200
+    assert upd_r.json()["id"] == draft_id
+    assert upd_r.json()["summary"]["rule_count"] == 2
+
+    drafts_r = client.get("/api/models/retail_credit_9q/drafts")
+    assert drafts_r.status_code == 200
+    assert any(d["id"] == draft_id for d in drafts_r.json())
+
+    del_r = client.delete(f"/api/drafts/{draft_id}")
+    assert del_r.status_code == 200
+    assert del_r.json()["deleted"] is True
+
     # Commit & retrieve SR 11-7 audit record
     commit_r = client.post(
         f"/api/sessions/{sid}/commit",
@@ -189,15 +247,17 @@ def test_second_model_cre_generic_schema(client: TestClient):
     sid = sess["session_id"]
 
     schema = client.get(f"/api/sessions/{sid}/schema").json()
+    assert schema["manifest"]["scenario_axis"]["name"] == "macro_scenario"
+    assert [t["name"] for t in schema["manifest"]["time_axes"]] == ["quarter"]
     dim_names = [d["name"] for d in schema["manifest"]["dimensions"]]
-    assert dim_names == ["scenario", "property_type", "metro_tier", "ltv_bucket"]
+    assert dim_names == ["property_type", "metro_tier", "ltv_bucket"]
 
     rules = [
         {
             "id": "cre1",
             "name": "Office NOI Haircut +15%",
             "enabled": True,
-            "filters": {"scenario": ["Severely Adverse"], "property_type": ["Office"]},
+            "filters": {"macro_scenario": ["Severely Adverse"], "property_type": ["Office"]},
             "target_metric": "noi_haircut",
             "operation": "add",
             "value": 0.15,
@@ -210,7 +270,7 @@ def test_second_model_cre_generic_schema(client: TestClient):
         json={
             "rules": rules,
             "group_by": ["property_type"],
-            "filters": {"scenario": ["Severely Adverse"]},
+            "filters": {"macro_scenario": ["Severely Adverse"]},
             "metrics": ["expected_loss", "rwa_impact"],
         },
     )

@@ -99,6 +99,31 @@ class CommitRequest(BaseModel):
     filters: dict[str, list[Any]] = Field(default_factory=dict)
 
 
+class SaveDraftRequest(BaseModel):
+    draft_id: str | None = None
+    name: str
+    notes: str = ""
+    updated_by: str = "modeler"
+    rules: list[AdjustmentRule] = Field(default_factory=list)
+    target_metric: str | None = None
+    filters: dict[str, list[Any]] = Field(default_factory=dict)
+
+
+class DraftResponse(BaseModel):
+    id: str
+    session_id: str
+    model_id: str
+    snapshot_id: str
+    name: str
+    notes: str
+    updated_by: str
+    stack_hash: str
+    rules: list[AdjustmentRule]
+    summary: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+
+
 class CommitResponse(BaseModel):
     id: str
     session_id: str

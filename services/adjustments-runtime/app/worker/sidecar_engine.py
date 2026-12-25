@@ -51,15 +51,22 @@ class InMemorySidecarEngine:
         try:
             con.register("base_tbl", self.base_output)
             out: dict[str, list[Any]] = {}
-            cols = list(self.manifest.dimensions)
-            if self.manifest.time_axis is not None:
-                cols.append(self.manifest.time_axis)
+            cols: list[ColumnMeta] = []
+            if self.manifest.scenario_axis is not None:
+                cols.append(self.manifest.scenario_axis)
+            cols.extend(self.manifest.dimensions)
+            cols.extend(self.manifest.time_axes)
+            seen: set[str] = set()
             for col in cols:
+                if col.name in seen:
+                    continue
+                seen.add(col.name)
                 ident = _quote_ident(col.name)
                 rows = con.execute(
                     f"SELECT DISTINCT {ident} FROM base_tbl WHERE {ident} IS NOT NULL ORDER BY {ident}"
                 ).fetchall()
-                vals = [int(r[0]) if col.role == "time_axis" else r[0] for r in rows]
+                is_int = col.dtype.startswith(("int", "uint"))
+                vals = [int(r[0]) if is_int else r[0] for r in rows]
                 out[col.name] = vals
             return out
         finally:
@@ -137,7 +144,7 @@ class InMemorySidecarEngine:
             ident = _quote_ident(col)
             placeholders = ", ".join(["?"] * len(vals))
             clauses.append(f"{ident} IN ({placeholders})")
-            if meta.role == "time_axis" or meta.dtype.startswith(("int", "uint")):
+            if meta.dtype.startswith(("int", "uint")):
                 params.extend([int(v) for v in vals])
             elif meta.dtype.startswith("float"):
                 params.extend([float(v) for v in vals])
@@ -176,7 +183,7 @@ class InMemorySidecarEngine:
             gb_exprs = []
             for col in group_by:
                 meta = self._validate_col(col)
-                if meta.role == "time_axis":
+                if meta.role == "time_axis" and meta.dtype.startswith(("int", "uint")):
                     gb_exprs.append(f"CAST({_quote_ident(col)} AS INTEGER) AS {_quote_ident(col)}")
                 else:
                     gb_exprs.append(_quote_ident(col))

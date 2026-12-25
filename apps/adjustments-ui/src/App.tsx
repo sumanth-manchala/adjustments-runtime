@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
-import { X } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { api, formatMetric } from "./api/client";
-import type { AdjustmentRule, CommitResponse, SessionResponse } from "./api/types";
+import type {
+  AdjustmentRule,
+  CommitResponse,
+  DraftResponse,
+  SessionResponse,
+} from "./api/types";
 import { ChartsPanel } from "./components/ChartsPanel";
+import { CurveEditor } from "./components/CurveEditor";
 import { FilterBar } from "./components/FilterBar";
 import { ForecastGrid } from "./components/ForecastGrid";
 import { RulesSidebar } from "./components/RulesSidebar";
@@ -16,30 +22,69 @@ export default function App() {
   const [selectedModelId, setSelectedModelId] = useState("");
   const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
+
   const [rules, setRules] = useState<AdjustmentRule[]>([]);
+  const [past, setPast] = useState<AdjustmentRule[][]>([]);
+  const [future, setFuture] = useState<AdjustmentRule[][]>([]);
+  const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+
   const [filters, setFilters] = useState<Record<string, (string | number)[]>>({});
+  const [activeTimeAxis, setActiveTimeAxis] = useState("");
+  const [activeInputMetric, setActiveInputMetric] = useState("");
   const [groupByDim, setGroupByDim] = useState("");
   const [activeMetric, setActiveMetric] = useState("");
   const [displayMode, setDisplayMode] = useState<"adj" | "base" | "delta">("adj");
-  const [quickDraft, setQuickDraft] = useState<{ dim: string; value: string; quarter: number | null } | null>(null);
+  const [quickDraft, setQuickDraft] = useState<{ dim: string; value: string; period: string | number | null } | null>(null);
 
   const [matrixTable, setMatrixTable] = useState<Table | null>(null);
   const [tsTable, setTsTable] = useState<Table | null>(null);
+  const [inputSeriesTable, setInputSeriesTable] = useState<Table | null>(null);
   const [evalMeta, setEvalMeta] = useState<{ latency: number; hit: boolean; hash: string } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Commit / history modals
-  const [commitOpen, setCommitOpen] = useState(false);
-  const [commitName, setCommitName] = useState("");
-  const [commitRationale, setCommitRationale] = useState("");
-  const [commitUser, setCommitUser] = useState("modeler");
+  // Review & Publish / Drafts & History modals
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [pkgName, setPkgName] = useState("");
+  const [pkgNotes, setPkgNotes] = useState("");
+  const [pkgUser, setPkgUser] = useState("modeler");
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTab, setHistoryTab] = useState<"drafts" | "commits">("drafts");
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 3200);
+  };
+
+  const updateRules = (updater: (prev: AdjustmentRule[]) => AdjustmentRule[]) => {
+    setRules((prev) => {
+      const next = updater(prev);
+      setPast((p) => [...p.slice(-30), prev]);
+      setFuture([]);
+      return next;
+    });
+  };
+
+  const handleUndo = () => {
+    if (past.length === 0) return;
+    const previous = past[past.length - 1];
+    setPast((p) => p.slice(0, -1));
+    setFuture((f) => [rules, ...f]);
+    setRules(previous);
+  };
+
+  const handleRedo = () => {
+    if (future.length === 0) return;
+    const next = future[0];
+    setFuture((f) => f.slice(1));
+    setPast((p) => [...p, rules]);
+    setRules(next);
+  };
 
   const healthQ = useQuery({ queryKey: ["health"], queryFn: api.health });
   const modelsQ = useQuery({ queryKey: ["models"], queryFn: api.listModels });
   const models = modelsQ.data ?? [];
 
-  // Default to first model & its latest snapshot
   useEffect(() => {
     if (!selectedModelId && models.length > 0) {
       const m = models[0];
@@ -48,7 +93,6 @@ export default function App() {
     }
   }, [models, selectedModelId]);
 
-  // Open session when model or snapshot changes
   useEffect(() => {
     if (!selectedModelId || !selectedSnapshotId) return;
     let cancelled = false;
@@ -56,8 +100,12 @@ export default function App() {
     setSessionId(null);
     setMatrixTable(null);
     setTsTable(null);
+    setInputSeriesTable(null);
     setEvalMeta(null);
     setRules([]);
+    setPast([]);
+    setFuture([]);
+    setActiveDraftId(null);
 
     api
       .createSession(selectedModelId, selectedSnapshotId)
@@ -73,7 +121,6 @@ export default function App() {
     };
   }, [selectedModelId, selectedSnapshotId]);
 
-  // HTTP polling for session readiness (corporate-network safe; no SSE/WebSockets)
   const sessionQ = useQuery<SessionResponse>({
     queryKey: ["session-status", sessionId],
     queryFn: () => api.getSessionStatus(sessionId!),
@@ -94,38 +141,46 @@ export default function App() {
 
   const schema = schemaQ.data ?? null;
 
-  // Initialize dynamic filters, group-by dimension, and primary metric once schema loads
+  // Initialize filters, scenario_axis, primary time_axis, input curve, group-by & output metric
   useEffect(() => {
     if (!schema) return;
     const initFilters: Record<string, (string | number)[]> = {};
-    const scenarioVals = schema.dimension_values["scenario"];
-    if (scenarioVals && scenarioVals.length > 0) {
-      // Pick Severely Adverse if available so CCAR stress curves shine immediately
-      const preferred = scenarioVals.find((v) => String(v).toLowerCase().includes("severely")) ?? scenarioVals[0];
-      initFilters.scenario = [preferred];
+    const scenarioAxis = schema.manifest.scenario_axis;
+    if (scenarioAxis) {
+      const scenarioVals = schema.dimension_values[scenarioAxis.name];
+      if (scenarioVals && scenarioVals.length > 0) {
+        const preferred =
+          scenarioVals.find((v) => String(v).toLowerCase().includes("severely")) ?? scenarioVals[0];
+        initFilters[scenarioAxis.name] = [preferred];
+      }
     }
     setFilters(initFilters);
 
-    const firstNonScenario = schema.manifest.dimensions.find((d) => d.name !== "scenario");
-    setGroupByDim(firstNonScenario?.name ?? schema.manifest.dimensions[0]?.name ?? "");
+    setActiveTimeAxis(schema.manifest.time_axis?.name ?? schema.manifest.time_axes[0]?.name ?? "");
+    const firstEditable = schema.manifest.input_metrics.find((m) => m.editable);
+    setActiveInputMetric(firstEditable?.name ?? "");
+    setGroupByDim(schema.manifest.dimensions[0]?.name ?? "");
     setActiveMetric(schema.primary_metric);
   }, [schema?.session_id]);
 
-  // Evaluate rules -> query Arrow IPC for matrix & 9Q trajectory
+  // Evaluate rules -> fetch Arrow IPC slices (matrix, output series, input curve series)
   useEffect(() => {
     if (
       !sessionId ||
       !isReady ||
       !schema ||
+      !activeTimeAxis ||
       !groupByDim ||
       !activeMetric ||
+      !activeInputMetric ||
+      !schema.manifest.columns[activeTimeAxis] ||
       !schema.manifest.columns[groupByDim] ||
-      !schema.manifest.columns[activeMetric]
+      !schema.manifest.columns[activeMetric] ||
+      !schema.manifest.columns[activeInputMetric]
     ) {
       return;
     }
     let cancelled = false;
-    const timeAxis = schema.manifest.time_axis?.name ?? "quarter";
 
     (async () => {
       try {
@@ -134,23 +189,30 @@ export default function App() {
         if (cancelled) return;
         setEvalMeta({ latency: evalRes.elapsed_ms, hit: evalRes.cache_hit, hash: evalRes.stack_hash });
 
-        const [matTbl, seriesTbl] = await Promise.all([
+        const [matTbl, outTbl, inTbl] = await Promise.all([
           api.queryArrow(sessionId, {
             stack_hash: evalRes.stack_hash,
-            group_by: [groupByDim, timeAxis],
+            group_by: [groupByDim, activeTimeAxis],
             filters,
             metrics: [activeMetric],
           }),
           api.queryArrow(sessionId, {
             stack_hash: evalRes.stack_hash,
-            group_by: [timeAxis],
+            group_by: [activeTimeAxis],
             filters,
             metrics: [activeMetric],
+          }),
+          api.queryArrow(sessionId, {
+            stack_hash: evalRes.stack_hash,
+            group_by: [activeTimeAxis],
+            filters,
+            metrics: [activeInputMetric],
           }),
         ]);
         if (cancelled) return;
         setMatrixTable(matTbl);
-        setTsTable(seriesTbl);
+        setTsTable(outTbl);
+        setInputSeriesTable(inTbl);
       } catch (err) {
         if (!cancelled) setErrorBanner(err instanceof Error ? err.message : String(err));
       }
@@ -159,7 +221,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId, isReady, schema, rules, filters, groupByDim, activeMetric]);
+  }, [sessionId, isReady, schema, rules, filters, activeTimeAxis, groupByDim, activeMetric, activeInputMetric]);
 
   const attrQ = useQuery({
     queryKey: ["attribution", sessionId, activeMetric, rules, filters],
@@ -172,21 +234,33 @@ export default function App() {
     enabled: !!sessionId && isReady && !!schema && !!activeMetric && Boolean(schema.manifest.columns[activeMetric]),
   });
 
+  const draftsQ = useQuery<DraftResponse[]>({
+    queryKey: ["drafts", selectedModelId],
+    queryFn: () => api.listDrafts(selectedModelId),
+    enabled: !!selectedModelId && historyOpen,
+  });
+
   const commitsQ = useQuery<CommitResponse[]>({
     queryKey: ["commits", selectedModelId],
     queryFn: () => api.listCommits(selectedModelId),
     enabled: !!selectedModelId && historyOpen,
   });
 
-  const metricMeta = useMemo(
-    () => schema?.manifest.columns[activeMetric],
-    [schema, activeMetric],
-  );
+  const metricMeta = useMemo(() => schema?.manifest.columns[activeMetric], [schema, activeMetric]);
+  const inputMeta = useMemo(() => schema?.manifest.columns[activeInputMetric], [schema, activeInputMetric]);
+  const timeAxisMeta = useMemo(() => schema?.manifest.columns[activeTimeAxis], [schema, activeTimeAxis]);
+
+  const scenarioAxisName = schema?.manifest.scenario_axis?.name ?? null;
+  const activeScenario = scenarioAxisName && filters[scenarioAxisName]?.[0]
+    ? String(filters[scenarioAxisName][0])
+    : null;
 
   const handleSelectModel = (modelId: string) => {
     const m = models.find((x) => x.model_id === modelId);
     setSelectedModelId(modelId);
     setSelectedSnapshotId(m?.snapshots[0]?.snapshot_id ?? "");
+    setActiveTimeAxis("");
+    setActiveInputMetric("");
     setGroupByDim("");
     setActiveMetric("");
     setFilters({});
@@ -204,8 +278,37 @@ export default function App() {
     });
   };
 
+  const handleApplyGraphRule = (rule: AdjustmentRule, mergeKey: string) => {
+    updateRules((prev) => {
+      const idx = prev.findIndex((r) => r.id === mergeKey);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = rule;
+        return copy;
+      }
+      return [...prev, rule];
+    });
+  };
+
+  const handleApplyBatchRules = (rulesToAdd: AdjustmentRule[], replacePrefix: string) => {
+    updateRules((prev) => [...prev.filter((r) => !r.id.startsWith(replacePrefix)), ...rulesToAdd]);
+  };
+
+  const handleResetSlice = (metric: string, periods: (string | number)[]) => {
+    const pSet = new Set(periods.map(String));
+    updateRules((prev) =>
+      prev.filter((r) => {
+        if (r.target_metric !== metric) return true;
+        const rp = r.filters[activeTimeAxis];
+        if (!rp || rp.length === 0) return false;
+        return !rp.some((v) => pSet.has(String(v)));
+      }),
+    );
+    showToast(`Reset ${metric} edits on selected range.`);
+  };
+
   const handleMoveRule = (id: string, dir: -1 | 1) => {
-    setRules((prev) => {
+    updateRules((prev) => {
       const idx = prev.findIndex((r) => r.id === id);
       if (idx < 0) return prev;
       const target = idx + dir;
@@ -216,29 +319,62 @@ export default function App() {
     });
   };
 
-  const handleCommit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!sessionId || !activeMetric || !commitName.trim()) return;
+  const handleSaveDraft = async () => {
+    if (!sessionId || !activeMetric) return;
     try {
-      await api.commit(sessionId, {
-        name: commitName.trim(),
-        rationale: commitRationale.trim(),
-        created_by: commitUser.trim() || "modeler",
+      const res = await api.saveDraft(sessionId, {
+        draft_id: activeDraftId,
+        name: pkgName.trim() || `WIP ${selectedModelId}`,
+        notes: pkgNotes.trim(),
+        updated_by: pkgUser.trim() || "modeler",
         rules,
         target_metric: activeMetric,
         filters,
       });
-      setCommitOpen(false);
-      setCommitName("");
-      setCommitRationale("");
-      qc.invalidateQueries({ queryKey: ["commits", selectedModelId] });
-      setHistoryOpen(true);
+      setActiveDraftId(res.id);
+      setPublishOpen(false);
+      qc.invalidateQueries({ queryKey: ["drafts", selectedModelId] });
+      showToast(`Saved draft "${res.name}" to PostgreSQL.`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const activeScenario = filters.scenario?.[0] ? String(filters.scenario[0]) : null;
+  const handlePublishCommit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionId || !activeMetric || !pkgName.trim()) return;
+    try {
+      const res = await api.commit(sessionId, {
+        name: pkgName.trim(),
+        rationale: pkgNotes.trim(),
+        created_by: pkgUser.trim() || "modeler",
+        rules,
+        target_metric: activeMetric,
+        filters,
+      });
+      setPublishOpen(false);
+      setPkgName("");
+      setPkgNotes("");
+      qc.invalidateQueries({ queryKey: ["commits", selectedModelId] });
+      setHistoryTab("commits");
+      setHistoryOpen(true);
+      showToast(`Published immutable commit "${res.name}" (${res.stack_hash}).`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteDraft = async (id: string) => {
+    try {
+      await api.deleteDraft(id);
+      if (activeDraftId === id) setActiveDraftId(null);
+      qc.invalidateQueries({ queryKey: ["drafts", selectedModelId] });
+      showToast("Draft deleted.");
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const kpiBase = attrQ.data?.steps[0]?.value ?? 0;
   const kpiFinal = attrQ.data?.steps[attrQ.data.steps.length - 1]?.value ?? 0;
   const kpiDelta = kpiFinal - kpiBase;
@@ -256,7 +392,12 @@ export default function App() {
         cacheHit={evalMeta?.hit ?? null}
         storageInfo={healthQ.data ?? null}
         ruleCount={rules.filter((r) => r.enabled).length}
-        onOpenCommit={() => setCommitOpen(true)}
+        canUndo={past.length > 0}
+        canRedo={future.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
+        onReset={() => updateRules(() => [])}
+        onOpenPublish={() => setPublishOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
       />
 
@@ -275,12 +416,12 @@ export default function App() {
             <div className="loading-title">
               {sessionQ.data?.status === "FAILED"
                 ? "Worker failed to start"
-                : "Preparing adjustment workspace…"}
+                : "Preparing Curve Studio workspace…"}
             </div>
             <div className="loading-sub">
               {sessionQ.data?.error ??
                 sessionQ.data?.status_detail ??
-                "Run `pixi run seed` if no Iceberg snapshots exist yet."}
+                "Run `pixi run seed-reset` if no Iceberg snapshots exist yet."}
             </div>
           </div>
         </div>
@@ -290,6 +431,10 @@ export default function App() {
             schema={schema}
             filters={filters}
             onFilterChange={handleFilterChange}
+            activeTimeAxis={activeTimeAxis}
+            onTimeAxisChange={setActiveTimeAxis}
+            activeInputMetric={activeInputMetric}
+            onInputMetricChange={setActiveInputMetric}
             groupByDim={groupByDim}
             onGroupByChange={setGroupByDim}
             activeMetric={activeMetric}
@@ -323,90 +468,129 @@ export default function App() {
                 </div>
               </div>
 
-              <ChartsPanel
-                timeSeriesTable={tsTable}
-                timeAxisName={schema.manifest.time_axis?.name ?? "quarter"}
-                metricMeta={metricMeta}
-                attributionSteps={attrQ.data?.steps ?? []}
-              />
+              <div className="studio-grid">
+                <CurveEditor
+                  inputSeriesTable={inputSeriesTable}
+                  timeAxisName={activeTimeAxis}
+                  timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
+                  inputMeta={inputMeta}
+                  activeFilters={filters}
+                  scenarioAxisName={scenarioAxisName}
+                  onApplyGraphRule={handleApplyGraphRule}
+                  onApplyBatchRules={handleApplyBatchRules}
+                  onResetSlice={handleResetSlice}
+                />
+
+                <ChartsPanel
+                  timeSeriesTable={tsTable}
+                  timeAxisName={activeTimeAxis}
+                  metricMeta={metricMeta}
+                  attributionSteps={attrQ.data?.steps ?? []}
+                />
+              </div>
 
               <ForecastGrid
                 arrowTable={matrixTable}
                 groupByDim={groupByDim}
-                timeAxisName={schema.manifest.time_axis?.name ?? "quarter"}
+                timeAxisName={activeTimeAxis}
                 metricMeta={metricMeta}
                 displayMode={displayMode}
-                onCellQuickTweak={(dimVal, q) =>
-                  setQuickDraft({ dim: groupByDim, value: dimVal, quarter: q })
+                onCellQuickTweak={(dimVal, period) =>
+                  setQuickDraft({ dim: groupByDim, value: dimVal, period })
                 }
               />
             </main>
 
             <RulesSidebar
               schema={schema}
+              activeTimeAxis={activeTimeAxis}
               activeScenario={activeScenario}
               rules={rules}
-              onAddRule={(r) => setRules((prev) => [...prev, r])}
+              onAddRule={(r) => updateRules((prev) => [...prev, r])}
               onToggleRule={(id) =>
-                setRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
+                updateRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
               }
               onMoveRule={handleMoveRule}
-              onDeleteRule={(id) => setRules((prev) => prev.filter((r) => r.id !== id))}
-              onClearRules={() => setRules([])}
+              onDeleteRule={(id) => updateRules((prev) => prev.filter((r) => r.id !== id))}
+              onClearRules={() => updateRules(() => [])}
               quickDraft={quickDraft}
             />
           </div>
         </>
       )}
 
-      {commitOpen && (
-        <div className="modal-backdrop" onClick={() => setCommitOpen(false)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+      {publishOpen && (
+        <div className="modal-backdrop" onClick={() => setPublishOpen(false)}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>Commit Adjustment Set (SR 11-7 Audit)</span>
-              <button className="icon-btn" onClick={() => setCommitOpen(false)}>
+              <span>Review &amp; Publish Adjustment Package (SR 11-7)</span>
+              <button className="icon-btn" onClick={() => setPublishOpen(false)}>
                 <X size={16} />
               </button>
             </div>
-            <form onSubmit={handleCommit} className="modal-body">
-              <div className="field-row">
-                <label>Package Name</label>
-                <input
-                  className="input"
-                  required
-                  placeholder="e.g., CCAR 2026 Q4 Retail Overlays"
-                  value={commitName}
-                  onChange={(e) => setCommitName(e.target.value)}
-                />
+            <form onSubmit={handlePublishCommit} className="modal-body">
+              <div className="field-grid-2">
+                <div className="field-row">
+                  <label>Package Name</label>
+                  <input
+                    className="input"
+                    required
+                    placeholder="e.g., CCAR 2026 Q4 Overlays"
+                    value={pkgName}
+                    onChange={(e) => setPkgName(e.target.value)}
+                  />
+                </div>
+                <div className="field-row">
+                  <label>Reviewer / Modeler</label>
+                  <input
+                    className="input"
+                    value={pkgUser}
+                    onChange={(e) => setPkgUser(e.target.value)}
+                  />
+                </div>
               </div>
               <div className="field-row">
-                <label>Reviewer / Modeler</label>
-                <input
-                  className="input"
-                  value={commitUser}
-                  onChange={(e) => setCommitUser(e.target.value)}
-                />
-              </div>
-              <div className="field-row">
-                <label>Justification &amp; MRM Notes</label>
+                <label>Executive Rationale &amp; Sunset Plan</label>
                 <textarea
                   className="textarea"
-                  rows={3}
-                  placeholder="Document rationale, model limitation addressed, and sunset plan..."
-                  value={commitRationale}
-                  onChange={(e) => setCommitRationale(e.target.value)}
+                  rows={2}
+                  placeholder="Document rationale, model limitation addressed, double-counting check..."
+                  value={pkgNotes}
+                  onChange={(e) => setPkgNotes(e.target.value)}
                 />
               </div>
+              <div className="review-rules">
+                {rules.filter((r) => r.enabled).length === 0 ? (
+                  <div className="empty-stack">No active adjustments — saving records baseline parity.</div>
+                ) : (
+                  rules
+                    .filter((r) => r.enabled)
+                    .map((r, i) => (
+                      <div key={r.id} className="review-rule-row">
+                        <span>
+                          <strong>#{i + 1}</strong> {r.name}
+                        </span>
+                        <span className="chip mono">
+                          {r.target_metric} · {r.operation} {r.value}
+                        </span>
+                      </div>
+                    ))
+                )}
+              </div>
               <div className="commit-summary mono">
-                Snapshot: {selectedSnapshotId} · Rules: {rules.filter((r) => r.enabled).length} · Delta:{" "}
-                {formatMetric(kpiDelta, metricMeta?.unit, true)}
+                Snapshot: {selectedSnapshotId} · Active Rules: {rules.filter((r) => r.enabled).length} · Base:{" "}
+                {formatMetric(kpiBase, metricMeta?.unit)} → Adjusted: {formatMetric(kpiFinal, metricMeta?.unit)} (
+                {formatMetric(kpiDelta, metricMeta?.unit, true)})
               </div>
               <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setCommitOpen(false)}>
+                <button type="button" className="btn btn-secondary" onClick={() => setPublishOpen(false)}>
                   Cancel
                 </button>
+                <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
+                  Save Draft
+                </button>
                 <button type="submit" className="btn btn-primary">
-                  Save Immutable Record
+                  Publish Immutable Commit
                 </button>
               </div>
             </form>
@@ -418,13 +602,63 @@ export default function App() {
         <div className="modal-backdrop" onClick={() => setHistoryOpen(false)}>
           <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>Committed Adjustment History · {selectedModelId}</span>
+              <span>Drafts &amp; Published History · {selectedModelId}</span>
               <button className="icon-btn" onClick={() => setHistoryOpen(false)}>
                 <X size={16} />
               </button>
             </div>
+            <div className="modal-tabs">
+              <button
+                className={`sidebar-tab ${historyTab === "drafts" ? "active" : ""}`}
+                onClick={() => setHistoryTab("drafts")}
+              >
+                Saved Drafts ({(draftsQ.data ?? []).length})
+              </button>
+              <button
+                className={`sidebar-tab ${historyTab === "commits" ? "active" : ""}`}
+                onClick={() => setHistoryTab("commits")}
+              >
+                Published Commits ({(commitsQ.data ?? []).length})
+              </button>
+            </div>
             <div className="modal-body history-list">
-              {(commitsQ.data ?? []).length === 0 ? (
+              {historyTab === "drafts" ? (
+                (draftsQ.data ?? []).length === 0 ? (
+                  <div className="empty-stack">No WIP drafts saved yet for this model.</div>
+                ) : (
+                  (draftsQ.data ?? []).map((d) => (
+                    <div key={d.id} className="history-card">
+                      <div className="history-top">
+                        <strong>{d.name}</strong>
+                        <span className="mono chip">DRAFT · {d.stack_hash}</span>
+                      </div>
+                      <div className="history-meta mono">
+                        {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · snap {d.snapshot_id.slice(-8)} ·{" "}
+                        {d.summary.rule_count} rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
+                      </div>
+                      {d.notes && <div className="rule-rationale">{d.notes}</div>}
+                      <div className="history-actions">
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => {
+                            setRules(d.rules);
+                            setActiveDraftId(d.id);
+                            setPkgName(d.name);
+                            setPkgNotes(d.notes);
+                            setHistoryOpen(false);
+                            showToast(`Resumed draft "${d.name}".`);
+                          }}
+                        >
+                          Resume Draft
+                        </button>
+                        <button className="icon-btn danger" onClick={() => handleDeleteDraft(d.id)} title="Delete draft">
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )
+              ) : (commitsQ.data ?? []).length === 0 ? (
                 <div className="empty-stack">No committed adjustment sets yet for this model.</div>
               ) : (
                 (commitsQ.data ?? []).map((c) => (
@@ -443,10 +677,12 @@ export default function App() {
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
                           setRules(c.rules);
+                          setActiveDraftId(null);
                           setHistoryOpen(false);
+                          showToast(`Loaded commit "${c.name}".`);
                         }}
                       >
-                        Load Layers Into Workspace
+                        Load Into Sandbox
                       </button>
                     </div>
                   </div>
@@ -456,6 +692,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
   );
 }

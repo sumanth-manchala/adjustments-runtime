@@ -1,9 +1,13 @@
-import type { ColumnMeta, SchemaResponse } from "../api/types";
+import type { SchemaResponse } from "../api/types";
 
 interface FilterBarProps {
   schema: SchemaResponse;
   filters: Record<string, (string | number)[]>;
   onFilterChange: (dim: string, value: string) => void;
+  activeTimeAxis: string;
+  onTimeAxisChange: (axis: string) => void;
+  activeInputMetric: string;
+  onInputMetricChange: (metric: string) => void;
   groupByDim: string;
   onGroupByChange: (dim: string) => void;
   activeMetric: string;
@@ -16,6 +20,10 @@ export function FilterBar({
   schema,
   filters,
   onFilterChange,
+  activeTimeAxis,
+  onTimeAxisChange,
+  activeInputMetric,
+  onInputMetricChange,
   groupByDim,
   onGroupByChange,
   activeMetric,
@@ -24,21 +32,22 @@ export function FilterBar({
   onDisplayModeChange,
 }: FilterBarProps) {
   const { manifest, dimension_values } = schema;
-  const allMetrics: ColumnMeta[] = [...manifest.output_metrics, ...manifest.input_metrics];
-  const scenarioDim = manifest.dimensions.find((d) => d.name === "scenario");
-  const otherDims = manifest.dimensions.filter((d) => d.name !== "scenario");
+  const scenarioAxis = manifest.scenario_axis;
+  const regularDims = manifest.dimensions;
+  const editableInputs = manifest.input_metrics.filter((m) => m.editable);
+  const outputMetrics = manifest.output_metrics;
 
   return (
     <section className="filterbar">
-      {scenarioDim && (
-        <div className="scenario-pills">
-          {(dimension_values[scenarioDim.name] ?? []).map((val) => {
-            const active = (filters[scenarioDim.name] ?? []).includes(val);
+      {scenarioAxis && (
+        <div className="scenario-pills" role="group" aria-label={scenarioAxis.label}>
+          {(dimension_values[scenarioAxis.name] ?? []).map((val) => {
+            const active = (filters[scenarioAxis.name] ?? []).includes(val);
             return (
               <button
                 key={String(val)}
                 className={`pill-btn ${active ? "active" : ""}`}
-                onClick={() => onFilterChange(scenarioDim.name, String(val))}
+                onClick={() => onFilterChange(scenarioAxis.name, String(val))}
               >
                 {String(val)}
               </button>
@@ -48,7 +57,7 @@ export function FilterBar({
       )}
 
       <div className="filter-controls">
-        {otherDims.map((dim) => {
+        {regularDims.map((dim) => {
           const vals = dimension_values[dim.name] ?? [];
           const selected = filters[dim.name]?.[0] !== undefined ? String(filters[dim.name][0]) : "__ALL__";
           return (
@@ -72,6 +81,53 @@ export function FilterBar({
 
         <div className="divider-v" />
 
+        {manifest.time_axes.length > 1 && (
+          <div className="control-group">
+            <label className="control-label">X-Axis (Time)</label>
+            <select
+              className="select select-sm"
+              value={activeTimeAxis}
+              onChange={(e) => onTimeAxisChange(e.target.value)}
+            >
+              {manifest.time_axes.map((ax) => (
+                <option key={ax.name} value={ax.name}>
+                  {ax.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="control-group">
+          <label className="control-label">Input Curve</label>
+          <select
+            className="select select-sm"
+            value={activeInputMetric}
+            onChange={(e) => onInputMetricChange(e.target.value)}
+          >
+            {editableInputs.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="control-group">
+          <label className="control-label">Output Metric</label>
+          <select
+            className="select select-sm"
+            value={activeMetric}
+            onChange={(e) => onMetricChange(e.target.value)}
+          >
+            {outputMetrics.map((m) => (
+              <option key={m.name} value={m.name}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="control-group">
           <label className="control-label">Group Rows By</label>
           <select
@@ -79,26 +135,9 @@ export function FilterBar({
             value={groupByDim}
             onChange={(e) => onGroupByChange(e.target.value)}
           >
-            {manifest.dimensions
-              .filter((d) => d.name !== "scenario")
-              .map((d) => (
-                <option key={d.name} value={d.name}>
-                  {d.label}
-                </option>
-              ))}
-          </select>
-        </div>
-
-        <div className="control-group">
-          <label className="control-label">Active Metric</label>
-          <select
-            className="select select-sm"
-            value={activeMetric}
-            onChange={(e) => onMetricChange(e.target.value)}
-          >
-            {allMetrics.map((m) => (
-              <option key={m.name} value={m.name}>
-                {m.label} {m.editable ? "(input)" : ""}
+            {regularDims.map((d) => (
+              <option key={d.name} value={d.name}>
+                {d.label}
               </option>
             ))}
           </select>

@@ -5,9 +5,25 @@ from typing import Literal
 import pyarrow as pa
 from pydantic import BaseModel, Field
 
-FieldRole = Literal["dimension", "time_axis", "input_metric", "output_metric", "internal"]
+FieldRole = Literal[
+    "scenario_axis",
+    "dimension",
+    "time_axis",
+    "input_metric",
+    "output_metric",
+    "internal",
+]
 AggType = Literal["sum", "weighted_avg"]
 UnitType = Literal["usd", "pct", "bps", "count", "ratio"]
+
+_VALID_ROLES = {
+    "scenario_axis",
+    "dimension",
+    "time_axis",
+    "input_metric",
+    "output_metric",
+    "internal",
+}
 
 
 class ColumnMeta(BaseModel):
@@ -20,11 +36,14 @@ class ColumnMeta(BaseModel):
     agg: AggType | None = None
     weight_col: str | None = None
     hierarchy: str | None = None
+    primary: bool = False
 
 
 class SchemaManifest(BaseModel):
+    scenario_axis: ColumnMeta | None = None
     dimensions: list[ColumnMeta] = Field(default_factory=list)
     time_axis: ColumnMeta | None = None
+    time_axes: list[ColumnMeta] = Field(default_factory=list)
     input_metrics: list[ColumnMeta] = Field(default_factory=list)
     output_metrics: list[ColumnMeta] = Field(default_factory=list)
     columns: dict[str, ColumnMeta] = Field(default_factory=dict)
@@ -45,12 +64,14 @@ def tag_field(
     agg: AggType | None = None,
     weight_col: str | None = None,
     hierarchy: str | None = None,
+    primary: bool = False,
 ) -> pa.Field:
     """Create a PyArrow Field annotated with UTF-8 platform semantics metadata."""
     meta: dict[bytes, bytes] = {
         b"role": role.encode("utf-8"),
         b"label": (label or name.replace("_", " ").title()).encode("utf-8"),
         b"editable": (b"true" if editable else b"false"),
+        b"primary": (b"true" if primary else b"false"),
     }
     if unit is not None:
         meta[b"unit"] = unit.encode("utf-8")
@@ -80,11 +101,7 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
     for field in schema:
         meta = _decode_meta(field.metadata)
         role_raw = meta.get("role", "internal")
-        role: FieldRole = (
-            role_raw
-            if role_raw in ("dimension", "time_axis", "input_metric", "output_metric", "internal")
-            else "internal"
-        )
+        role: FieldRole = role_raw if role_raw in _VALID_ROLES else "internal"  # type: ignore[assignment]
         col = ColumnMeta(
             name=field.name,
             dtype=str(field.type),
@@ -95,12 +112,17 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
             agg=meta.get("agg") or None,  # type: ignore[arg-type]
             weight_col=meta.get("weight_col") or None,
             hierarchy=meta.get("hierarchy") or None,
+            primary=meta.get("primary", "false").lower() == "true",
         )
         manifest.columns[col.name] = col
-        if role == "dimension":
+        if role == "scenario_axis":
+            manifest.scenario_axis = col
+        elif role == "dimension":
             manifest.dimensions.append(col)
         elif role == "time_axis":
-            manifest.time_axis = col
+            manifest.time_axes.append(col)
+            if col.primary or manifest.time_axis is None:
+                manifest.time_axis = col
         elif role == "input_metric":
             manifest.input_metrics.append(col)
         elif role == "output_metric":

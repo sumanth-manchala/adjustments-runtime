@@ -1,4 +1,4 @@
-import { CheckCircle2, Database, History, Loader2, Save, XCircle } from "lucide-react";
+import { CheckCircle2, Database, History, Loader2, Redo2, RotateCcw, Save, Undo2, XCircle } from "lucide-react";
 import type { ModelInfo, SessionResponse } from "../api/types";
 
 interface TopBarProps {
@@ -12,7 +12,12 @@ interface TopBarProps {
   cacheHit: boolean | null;
   storageInfo: { storage_mode: string; db_dialect: string } | null;
   ruleCount: number;
-  onOpenCommit: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onReset: () => void;
+  onOpenPublish: () => void;
   onOpenHistory: () => void;
 }
 
@@ -27,7 +32,12 @@ export function TopBar({
   cacheHit,
   storageInfo,
   ruleCount,
-  onOpenCommit,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  onReset,
+  onOpenPublish,
   onOpenHistory,
 }: TopBarProps) {
   const currentModel = models.find((m) => m.model_id === selectedModelId);
@@ -61,7 +71,7 @@ export function TopBar({
         <div className="brand">
           <span className="brand-mark">CCAR</span>
           <div>
-            <div className="brand-title">Adjustments Studio</div>
+            <div className="brand-title">Curve Studio</div>
             <div className="brand-sub">
               {storageInfo ? `${storageInfo.storage_mode} · ${storageInfo.db_dialect}` : "Generic Runtime"}
             </div>
@@ -109,15 +119,26 @@ export function TopBar({
             {cacheHit ? "CACHE" : "EVAL"} {evalLatencyMs.toFixed(1)} ms
           </span>
         )}
-        <button className="btn btn-secondary" onClick={onOpenHistory} title="View committed SR 11-7 audit history">
-          <History size={14} /> History
+        <div className="toolbar-icons">
+          <button className="icon-btn" onClick={onUndo} disabled={!canUndo} title="Undo">
+            <Undo2 size={14} />
+          </button>
+          <button className="icon-btn" onClick={onRedo} disabled={!canRedo} title="Redo">
+            <Redo2 size={14} />
+          </button>
+          <button className="icon-btn" onClick={onReset} disabled={ruleCount === 0} title="Reset all adjustments">
+            <RotateCcw size={14} />
+          </button>
+        </div>
+        <button className="btn btn-secondary" onClick={onOpenHistory} title="View saved drafts and SR 11-7 commits">
+          <History size={14} /> Drafts &amp; History
         </button>
         <button
           className="btn btn-primary"
-          onClick={onOpenCommit}
+          onClick={onOpenPublish}
           disabled={session?.status !== "READY"}
         >
-          <Save size={14} /> Commit ({ruleCount})
+          <Save size={14} /> Review &amp; Publish ({ruleCount})
         </button>
       </div>
     </header>

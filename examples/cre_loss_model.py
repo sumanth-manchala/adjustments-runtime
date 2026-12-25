@@ -28,11 +28,11 @@ class CreLossModel(AdjustmentModel):
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("scenario", pa.string(), role="dimension", label="Scenario", hierarchy="scenario"),
+            tag_field("macro_scenario", pa.string(), role="scenario_axis", label="Macro Scenario", hierarchy="scenario"),
             tag_field("property_type", pa.string(), role="dimension", label="Property Type", hierarchy="cre.property_type"),
             tag_field("metro_tier", pa.string(), role="dimension", label="Metro Tier", hierarchy="cre.metro_tier"),
             tag_field("ltv_bucket", pa.string(), role="dimension", label="LTV Bucket", hierarchy="credit.ltv_bucket"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter"),
+            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
             # Editable input metrics
             tag_field(
                 "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
@@ -92,7 +92,7 @@ class CreLossModel(AdjustmentModel):
         rwa_impact = expected_loss * 12.5 * 0.45
 
         out_df = pd.DataFrame({
-            "scenario": adj["scenario"].astype(str),
+            "macro_scenario": adj["macro_scenario"].astype(str),
             "property_type": adj["property_type"].astype(str),
             "metro_tier": adj["metro_tier"].astype(str),
             "ltv_bucket": adj["ltv_bucket"].astype(str),
@@ -137,7 +137,7 @@ def generate_cre_base(seed: int = 99, scale: float = 1.0, noi_shift: float = 1.0
                         lgd_q = min(0.85, cfg["lgd"] * (1.0 + 0.09 * (sm - 1.0)))
                         noi_q = min(0.55, cfg["noi"] * sm * qm * noi_shift * 0.55)
                         rows.append({
-                            "scenario": scen,
+                            "macro_scenario": scen,
                             "property_type": prop,
                             "metro_tier": metro,
                             "ltv_bucket": ltv,
@@ -151,7 +151,7 @@ def generate_cre_base(seed: int = 99, scale: float = 1.0, noi_shift: float = 1.0
 
     df = pd.DataFrame(rows)
     base_schema = pa.schema([
-        pa.field("scenario", pa.string()),
+        pa.field("macro_scenario", pa.string()),
         pa.field("property_type", pa.string()),
         pa.field("metro_tier", pa.string()),
         pa.field("ltv_bucket", pa.string()),
