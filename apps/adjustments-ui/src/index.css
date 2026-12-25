@@ -441,22 +441,54 @@ body,
   accent-color: var(--accent);
 }
 
-.charts-stack {
+.output-impact-panel {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-width: 0;
 }
 
-.chart-panel-sm {
-  flex: 1;
-  min-height: 175px;
+.subchart-section {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px 4px;
+}
+
+.subchart-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 4px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.subchart-hint {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.subchart-divider {
+  border-top: 1px solid var(--border);
+  margin: 0 12px;
 }
 
 .chart-canvas-sm {
   width: 100%;
-  height: 150px;
-  padding: 4px 6px;
+  height: 145px;
+}
+
+.chip-neg {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.chip-pos {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.4);
+  background: rgba(16, 185, 129, 0.1);
 }
 
 .panel {
