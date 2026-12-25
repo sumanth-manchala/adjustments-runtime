@@ -18,9 +18,9 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 ![Dynamic Multi-Model Schema — CRE Stress](docs/images/cre-dynamic-schema.png)
 *Switching to `cre_stress_9q` automatically replaces dimensions, curves, and scenario pills from `role="scenario_axis"` (here named `macro_scenario`, not `scenario`) and hides the `X-Axis (Time)` selector because CRE defines only one `time_axis`.*
 
-### PPNR — Pre-Provision Net Revenue (Polarity-Aware Earnings Model)
+### PPNR — Pre-Provision Net Revenue (Dark `ConsoleLook` + Polarity-Aware Earnings Model)
 ![PPNR — Pre-Provision Net Revenue in Curve Studio](docs/images/ppnr-curve-studio.png)
-*The `ppnr_9q` model demonstrates the earnings half of CCAR (`PPNR = NII + Non-Interest Income − Non-Interest Expense`). Stressing `Deposit Beta ×1.25` (Q1–Q4) and adding a `+$40M` pro-rata `OpEx Overlay` (Q4) lowers PPNR (`-$686.75M → -$868.18M`, `-$181.43M`). Because `ppnr` carries `polarity="higher_is_better"`, negative deltas render **red** automatically across KPIs, the unified Output Impact chip, waterfall bars, and AG Grid.*
+*Shown in the optional **Dark (`ConsoleLook`)** theme: `ppnr_9q` demonstrates the earnings half of CCAR (`PPNR = NII + Non-Interest Income − Non-Interest Expense`). Stressing `Deposit Beta ×1.25` (Q1–Q4) and adding a `+$40M` pro-rata `OpEx Overlay` (Q4) lowers PPNR (`-$686.75M → -$868.18M`, `-$181.43M`). Because `ppnr` carries `polarity="higher_is_better"`, negative deltas render **red** automatically across the hero figure, Output Impact chip, waterfall bars, and AG Grid.*
 
 ### SR 11-7 Review & Publish Flow (Mutable Drafts & Immutable Commits)
 ![SR 11-7 Review & Publish Flow](docs/images/review-publish-modal.png)
@@ -82,7 +82,8 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
 | `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
 | `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
-| `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** featuring interactive SVG curve handles + shaper bar, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History modal, and TanStack Query polling. |
+| `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** designed with the **`stageshow`** skill (`FinanceLook` light default + `ConsoleLook` dark toggle, 3-column sidebar app anatomy, `src/kit/` interactive cursor walkthrough modal, SVG curve handles, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History). |
+| `.agents/skills/stageshow/`, `skills-lock.json` | Installed [`benjitaylor/skills` (`stageshow`)](https://github.com/benjitaylor/skills) agent skill used to design the UI and animated walkthrough. |
 | `docs/architecture.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, glossary, screenshots, and Phase 2 OpenShift blueprint. |
 
 ---

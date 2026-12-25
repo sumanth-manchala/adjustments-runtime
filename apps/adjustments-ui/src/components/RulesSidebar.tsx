@@ -120,50 +120,50 @@ export function RulesSidebar({
   };
 
   return (
-    <aside className="rules-sidebar">
-      <div className="sidebar-tabs" role="tablist">
+    <aside className="inspector-rail">
+      <div className="inspector-tabs" role="tablist">
         <button
           type="button"
           role="tab"
-          className={`sidebar-tab ${tab === "diffs" ? "active" : ""}`}
+          className={`inspector-tab ${tab === "diffs" ? "active" : ""}`}
           onClick={() => setTab("diffs")}
         >
-          Captured Diffs ({rules.length})
+          Captured diffs ({rules.length})
         </button>
         <button
           type="button"
           role="tab"
-          className={`sidebar-tab ${tab === "form" ? "active" : ""}`}
+          className={`inspector-tab ${tab === "form" ? "active" : ""}`}
           onClick={() => setTab("form")}
         >
-          Precision Form
+          Precision form
         </button>
       </div>
 
       {tab === "diffs" ? (
-        <div className="sidebar-section stack-section">
+        <div className="inspector-body">
           <div className="stack-header">
-            <span className="sidebar-heading">Auto-Captured Layer Stack</span>
+            <span className="inspector-heading">Layer stack</span>
             {rules.length > 0 && (
               <button className="link-btn" onClick={onClearRules}>
                 Clear all
               </button>
             )}
           </div>
-          <p className="sidebar-hint">
-            Drags on the curve, shaper shocks, and Precision Form tweaks appear here in execution order.
+          <p className="inspector-hint">
+            Curve drags, shaper shocks, and form edits are captured in execution order.
           </p>
 
           {rules.length === 0 ? (
-            <div className="empty-stack">
-              No edits yet. Drag any handle on the curve, use a quick shaper button, or open <strong>Precision Form</strong> for keyboard entry.
+            <div className="empty-state">
+              No edits yet. Drag any handle on the curve, apply a shaper shock, or use <strong>Precision form</strong> for keyboard entry.
             </div>
           ) : (
             <div className="rule-list">
               {rules.map((r, idx) => (
                 <div key={r.id} className={`rule-card ${r.enabled ? "" : "disabled"}`}>
                   <div className="rule-card-top">
-                    <span className="rule-index">#{idx + 1}</span>
+                    <span className="rule-index num">#{idx + 1}</span>
                     <span className="rule-name">{r.name}</span>
                   </div>
                   <div className="rule-meta mono">
@@ -186,7 +186,7 @@ export function RulesSidebar({
                       onClick={() => onToggleRule(r.id)}
                       title={r.enabled ? "Mute layer" : "Enable layer"}
                     >
-                      {r.enabled ? <Eye size={13} /> : <EyeOff size={13} />}
+                      {r.enabled ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
                     </button>
                     <button
                       className="icon-btn"
@@ -194,7 +194,7 @@ export function RulesSidebar({
                       disabled={idx === 0}
                       title="Move up"
                     >
-                      <ArrowUp size={13} />
+                      <ArrowUp size={14} strokeWidth={1.75} />
                     </button>
                     <button
                       className="icon-btn"
@@ -202,14 +202,14 @@ export function RulesSidebar({
                       disabled={idx === rules.length - 1}
                       title="Move down"
                     >
-                      <ArrowDown size={13} />
+                      <ArrowDown size={14} strokeWidth={1.75} />
                     </button>
                     <button
                       className="icon-btn danger"
                       onClick={() => onDeleteRule(r.id)}
                       title="Revert layer"
                     >
-                      <Trash2 size={13} />
+                      <Trash2 size={14} strokeWidth={1.75} />
                     </button>
                   </div>
                 </div>
@@ -218,11 +218,12 @@ export function RulesSidebar({
           )}
         </div>
       ) : (
-        <div className="sidebar-section">
-          <div className="sidebar-heading">Precision Form (Keyboard Parity)</div>
+        <div className="inspector-body">
+          <div className="inspector-heading">Precision form</div>
+          <p className="inspector-hint">Keyboard-accessible parity with the curve editor.</p>
           <form className="rule-form" onSubmit={handleCreate}>
             <div className="field-row">
-              <label>Editable Metric</label>
+              <label>Editable metric</label>
               <select
                 className="select"
                 value={targetMetric}
@@ -263,21 +264,21 @@ export function RulesSidebar({
 
             {operation === "add" && (
               <div className="field-row">
-                <label>Allocation Method</label>
+                <label>Allocation</label>
                 <select
                   className="select"
                   value={allocation}
                   onChange={(e) => setAllocation(e.target.value as AllocationType)}
                 >
-                  <option value="direct">Direct (add to each cohort)</option>
-                  <option value="pro_rata">Pro-Rata (allocate total across slice)</option>
+                  <option value="direct">Direct (each cohort)</option>
+                  <option value="pro_rata">Pro-rata (split total)</option>
                 </select>
               </div>
             )}
 
             <div className="field-grid-2">
               <div className="field-row">
-                <label>Slice Dimension</label>
+                <label>Slice dimension</label>
                 <select
                   className="select"
                   value={filterDim}
@@ -336,10 +337,10 @@ export function RulesSidebar({
             </div>
 
             <div className="field-row">
-              <label>Layer Name (optional)</label>
+              <label>Layer name</label>
               <input
                 className="input"
-                placeholder="e.g., Subprime Q2 PD Shock"
+                placeholder="Optional label"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -349,14 +350,14 @@ export function RulesSidebar({
               <label>Rationale (SR 11-7)</label>
               <input
                 className="input"
-                placeholder="Reason for qualitative/input tweak"
+                placeholder="Document driver"
                 value={rationale}
                 onChange={(e) => setRationale(e.target.value)}
               />
             </div>
 
             <button type="submit" className="btn btn-primary full-width">
-              <Plus size={14} /> Apply Layer &amp; Recalculate
+              <Plus size={14} strokeWidth={1.75} /> Apply layer &amp; recalculate
             </button>
           </form>
         </div>

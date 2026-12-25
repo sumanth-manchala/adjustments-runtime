@@ -32,37 +32,19 @@ export function FilterBar({
   onDisplayModeChange,
 }: FilterBarProps) {
   const { manifest, dimension_values } = schema;
-  const scenarioAxis = manifest.scenario_axis;
   const regularDims = manifest.dimensions;
   const editableInputs = manifest.input_metrics.filter((m) => m.editable);
   const outputMetrics = manifest.output_metrics;
 
   return (
     <section className="filterbar">
-      {scenarioAxis && (
-        <div className="scenario-pills" role="group" aria-label={scenarioAxis.label}>
-          {(dimension_values[scenarioAxis.name] ?? []).map((val) => {
-            const active = (filters[scenarioAxis.name] ?? []).includes(val);
-            return (
-              <button
-                key={String(val)}
-                className={`pill-btn ${active ? "active" : ""}`}
-                onClick={() => onFilterChange(scenarioAxis.name, String(val))}
-              >
-                {String(val)}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       <div className="filter-controls">
         {regularDims.map((dim) => {
           const vals = dimension_values[dim.name] ?? [];
           const selected = filters[dim.name]?.[0] !== undefined ? String(filters[dim.name][0]) : "__ALL__";
           return (
-            <div className="control-group" key={dim.name}>
-              <label className="control-label">{dim.label}</label>
+            <label className="inline-ctrl" key={dim.name}>
+              <span className="ctrl-label">{dim.label}</span>
               <select
                 className="select select-sm"
                 value={selected}
@@ -75,15 +57,15 @@ export function FilterBar({
                   </option>
                 ))}
               </select>
-            </div>
+            </label>
           );
         })}
 
         <div className="divider-v" />
 
         {manifest.time_axes.length > 1 && (
-          <div className="control-group">
-            <label className="control-label">X-Axis (Time)</label>
+          <label className="inline-ctrl">
+            <span className="ctrl-label">X-axis</span>
             <select
               className="select select-sm"
               value={activeTimeAxis}
@@ -95,11 +77,11 @@ export function FilterBar({
                 </option>
               ))}
             </select>
-          </div>
+          </label>
         )}
 
-        <div className="control-group">
-          <label className="control-label">Input Curve</label>
+        <label className="inline-ctrl">
+          <span className="ctrl-label">Input curve</span>
           <select
             className="select select-sm"
             value={activeInputMetric}
@@ -111,10 +93,10 @@ export function FilterBar({
               </option>
             ))}
           </select>
-        </div>
+        </label>
 
-        <div className="control-group">
-          <label className="control-label">Output Metric</label>
+        <label className="inline-ctrl">
+          <span className="ctrl-label">Output</span>
           <select
             className="select select-sm"
             value={activeMetric}
@@ -126,10 +108,10 @@ export function FilterBar({
               </option>
             ))}
           </select>
-        </div>
+        </label>
 
-        <div className="control-group">
-          <label className="control-label">Group Rows By</label>
+        <label className="inline-ctrl">
+          <span className="ctrl-label">Rows</span>
           <select
             className="select select-sm"
             value={groupByDim}
@@ -141,19 +123,19 @@ export function FilterBar({
               </option>
             ))}
           </select>
-        </div>
+        </label>
+      </div>
 
-        <div className="segmented">
-          {(["adj", "base", "delta"] as const).map((mode) => (
-            <button
-              key={mode}
-              className={`seg-btn ${displayMode === mode ? "active" : ""}`}
-              onClick={() => onDisplayModeChange(mode)}
-            >
-              {mode === "adj" ? "Adjusted" : mode === "base" ? "Base" : "Delta"}
-            </button>
-          ))}
-        </div>
+      <div className="segmented">
+        {(["adj", "base", "delta"] as const).map((mode) => (
+          <button
+            key={mode}
+            className={`seg-btn ${displayMode === mode ? "active" : ""}`}
+            onClick={() => onDisplayModeChange(mode)}
+          >
+            {mode === "adj" ? "Adjusted" : mode === "base" ? "Base" : "Delta"}
+          </button>
+        ))}
       </div>
     </section>
   );

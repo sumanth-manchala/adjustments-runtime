@@ -93,9 +93,9 @@ export function CurveEditor({
     return points.map((_, i) => i).slice(Math.floor(n * 0.45));
   }, [points, rangePreset]);
 
-  const width = 640;
-  const height = 250;
-  const pad = { l: 62, r: 22, t: 28, b: 30 };
+  const width = 620;
+  const height = 276;
+  const pad = { l: 58, r: 22, t: 30, b: 30 };
   const plotW = width - pad.l - pad.r;
   const plotH = height - pad.t - pad.b;
 
@@ -103,9 +103,7 @@ export function CurveEditor({
     const vals = points.flatMap((pt, idx) => [pt.base, dragIdx === idx && dragValue !== null ? dragValue : pt.adj]);
     if (vals.length === 0) return { yMin: 0, yMax: 0.1 };
     if (isOverlay) {
-      const lo = Math.min(-10, ...vals) - 4;
-      const hi = Math.max(30, ...vals) + 6;
-      return { yMin: lo, yMax: hi };
+      return { yMin: Math.min(-10, ...vals) - 4, yMax: Math.max(30, ...vals) + 6 };
     }
     const lo = Math.max(0, Math.min(...vals) * 0.65);
     const hi = Math.max(0.01, Math.max(...vals) * 1.35);
@@ -160,7 +158,7 @@ export function CurveEditor({
           operation: "multiply",
           value: Number(ratio.toFixed(4)),
           allocation: "direct",
-          rationale: `Graph curve drag (${formatMetric(pt.base, unit)} → ${formatMetric(cleaned, unit)})`,
+          rationale: `Graph drag (${formatMetric(pt.base, unit)} → ${formatMetric(cleaned, unit)})`,
         },
         mergeKey,
       );
@@ -212,7 +210,7 @@ export function CurveEditor({
     ev.preventDefault();
     const pt = points[idx];
     if (!pt) return;
-    const baseStep = isOverlay ? 2.0 : 0.001; // ±$2M or ±10 bps
+    const baseStep = isOverlay ? 2.0 : 0.001;
     const step = ev.shiftKey ? baseStep * 5 : baseStep;
     const dir = ev.key === "ArrowUp" ? 1 : -1;
     commitPointValue(idx, pt.adj + dir * step);
@@ -270,46 +268,41 @@ export function CurveEditor({
     }
 
     const ruleId = `${rulePrefix}|${rangePreset}|${kind}`;
-    let rule: AdjustmentRule;
-    if (isOverlay) {
-      const delta = kind === "mul110" ? 10 : kind === "mul125" ? 25 : 15;
-      rule = {
-        id: ruleId,
-        name: `${scopeLabel} ${inputMeta.label} ${periodLabel} +$${delta}M`,
-        enabled: true,
-        filters,
-        target_metric: inputMeta.name,
-        operation: "add",
-        value: delta,
-        allocation: "pro_rata",
-        rationale: `Curve shaper overlay (+$${delta}M pro-rata across ${periodLabel})`,
-      };
-    } else if (kind === "add50") {
-      rule = {
-        id: ruleId,
-        name: `${scopeLabel} ${inputMeta.label} ${periodLabel} +50 bps`,
-        enabled: true,
-        filters,
-        target_metric: inputMeta.name,
-        operation: "add",
-        value: 0.005,
-        allocation: "direct",
-        rationale: `Curve shaper additive shock (+50 bps across ${periodLabel})`,
-      };
-    } else {
-      const mult = kind === "mul110" ? 1.1 : 1.25;
-      rule = {
-        id: ruleId,
-        name: `${scopeLabel} ${inputMeta.label} ${periodLabel} ×${mult.toFixed(2)}`,
-        enabled: true,
-        filters,
-        target_metric: inputMeta.name,
-        operation: "multiply",
-        value: mult,
-        allocation: "direct",
-        rationale: `Curve shaper shock (×${mult.toFixed(2)} across ${periodLabel})`,
-      };
-    }
+    const rule: AdjustmentRule = isOverlay
+      ? {
+          id: ruleId,
+          name: `${scopeLabel} ${inputMeta.label} ${periodLabel} +$${kind === "mul110" ? 10 : kind === "mul125" ? 25 : 15}M`,
+          enabled: true,
+          filters,
+          target_metric: inputMeta.name,
+          operation: "add",
+          value: kind === "mul110" ? 10 : kind === "mul125" ? 25 : 15,
+          allocation: "pro_rata",
+          rationale: `Curve shaper overlay across ${periodLabel}`,
+        }
+      : kind === "add50"
+        ? {
+            id: ruleId,
+            name: `${scopeLabel} ${inputMeta.label} ${periodLabel} +50 bps`,
+            enabled: true,
+            filters,
+            target_metric: inputMeta.name,
+            operation: "add",
+            value: 0.005,
+            allocation: "direct",
+            rationale: `Curve shaper additive shock (+50 bps across ${periodLabel})`,
+          }
+        : {
+            id: ruleId,
+            name: `${scopeLabel} ${inputMeta.label} ${periodLabel} ×${kind === "mul110" ? "1.10" : "1.25"}`,
+            enabled: true,
+            filters,
+            target_metric: inputMeta.name,
+            operation: "multiply",
+            value: kind === "mul110" ? 1.1 : 1.25,
+            allocation: "direct",
+            rationale: `Curve shaper shock (×${kind === "mul110" ? "1.10" : "1.25"} across ${periodLabel})`,
+          };
     onApplyGraphRule(rule, ruleId);
   };
 
@@ -335,7 +328,7 @@ export function CurveEditor({
         operation: "add",
         value: isOverlay ? raw : raw / 10000,
         allocation: isOverlay ? "pro_rata" : "direct",
-        rationale: `Parallel shift slider on ${periodLabel}`,
+        rationale: `Parallel shift on ${periodLabel}`,
       },
       mergeKey,
     );
@@ -348,23 +341,26 @@ export function CurveEditor({
       ? Math.min(width - pad.r, xFor(activeRangeIndices[activeRangeIndices.length - 1]) + 20)
       : pad.l;
 
+  const adjCoords = points.map((p, i) => ({ x: xFor(i), y: yFor(dragIdx === i && dragValue !== null ? dragValue : p.adj) }));
   const basePolyline = points.map((p, i) => `${xFor(i)},${yFor(p.base)}`).join(" ");
-  const adjPolyline = points
-    .map((p, i) => `${xFor(i)},${yFor(dragIdx === i && dragValue !== null ? dragValue : p.adj)}`)
-    .join(" ");
+  const adjPolyline = adjCoords.map((pt) => `${pt.x},${pt.y}`).join(" ");
+  const areaPath =
+    adjCoords.length > 0
+      ? `M${adjCoords[0].x},${pad.t + plotH} L${adjCoords.map((pt) => `${pt.x},${pt.y}`).join(" L")} L${adjCoords[adjCoords.length - 1].x},${pad.t + plotH} Z`
+      : "";
 
   return (
-    <div className="panel curve-panel">
-      <div className="panel-header">
+    <section className="studio-pane">
+      <div className="section-head">
         <div>
-          <span className="panel-title">
-            {scopeLabel} · {inputMeta?.label ?? "Input"} Curve
-          </span>
-          <span className="panel-subtitle">
-            Dashed = Base · Solid = Adjusted · Drag handles or Tab + ↑↓ (Shift 5×)
-          </span>
+          <div className="section-title">
+            {scopeLabel} · {inputMeta?.label ?? "Input"} curve
+          </div>
+          <div className="section-sub">
+            Dashed base · Solid adjusted · Drag handles or Tab + ↑↓ (Shift 5×)
+          </div>
         </div>
-        <span className="chip">X: {timeAxisLabel}</span>
+        <span className="chip">{timeAxisLabel}</span>
       </div>
 
       <div className="curve-svg-wrap">
@@ -374,8 +370,8 @@ export function CurveEditor({
             const y = yFor(val);
             return (
               <g key={t}>
-                <line x1={pad.l} y1={y} x2={width - pad.r} y2={y} stroke="#1e293b" strokeDasharray="3,3" />
-                <text x={pad.l - 8} y={y + 4} textAnchor="end" fill="#94a3b8" fontSize={11}>
+                <line x1={pad.l} y1={y} x2={width - pad.r} y2={y} stroke="var(--ss-line-faint)" strokeWidth={1} />
+                <text x={pad.l - 10} y={y + 4} textAnchor="end" fill="var(--ss-text-faint)" fontSize={11}>
                   {isOverlay ? `$${val.toFixed(0)}M` : `${(val * 100).toFixed(1)}%`}
                 </text>
               </g>
@@ -388,15 +384,17 @@ export function CurveEditor({
               y={pad.t}
               width={Math.max(12, bandEnd - bandStart)}
               height={plotH}
-              fill="rgba(59, 130, 246, 0.08)"
+              fill="var(--ss-accent)"
+              opacity={0.055}
               rx={6}
             />
           )}
 
           {points.length > 0 && (
             <>
-              <polyline fill="none" stroke="#64748b" strokeWidth={2} strokeDasharray="5,4" points={basePolyline} />
-              <polyline fill="none" stroke="#3b82f6" strokeWidth={2.5} points={adjPolyline} />
+              <path d={areaPath} fill="var(--ss-accent)" opacity={0.06} />
+              <polyline fill="none" stroke="var(--ss-text-faint)" strokeWidth={1.5} strokeDasharray="4,4" opacity={0.75} points={basePolyline} />
+              <polyline fill="none" stroke="var(--ss-accent)" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" points={adjPolyline} />
             </>
           )}
 
@@ -409,15 +407,15 @@ export function CurveEditor({
             return (
               <g key={String(pt.period)}>
                 {changed && (
-                  <line x1={cx} y1={yFor(pt.base)} x2={cx} y2={cy} stroke="#f59e0b" strokeWidth={2} opacity={0.65} />
+                  <line x1={cx} y1={yFor(pt.base)} x2={cx} y2={cy} stroke="var(--ss-warning)" strokeWidth={1.5} opacity={0.65} />
                 )}
                 <circle
                   className="curve-handle"
                   cx={cx}
                   cy={cy}
-                  r={dragIdx === i ? 9 : 7}
-                  fill={changed ? "#f59e0b" : "#3b82f6"}
-                  stroke="#0f172a"
+                  r={dragIdx === i ? 8 : 6}
+                  fill={changed ? "var(--ss-warning)" : "var(--ss-accent)"}
+                  stroke="var(--ss-surface)"
                   strokeWidth={2}
                   tabIndex={0}
                   role="slider"
@@ -430,11 +428,18 @@ export function CurveEditor({
                   onMouseLeave={() => setHoverIdx(null)}
                 />
                 {showTip && (
-                  <text x={cx} y={Math.max(pad.t - 6, cy - 13)} textAnchor="middle" fill="#f8fafc" fontSize={11} fontWeight={600}>
+                  <text
+                    x={cx}
+                    y={Math.max(pad.t - 8, cy - 12)}
+                    textAnchor="middle"
+                    fill="var(--ss-text-strong)"
+                    fontSize={11}
+                    fontWeight={600}
+                  >
                     {formatMetric(val, unit)}
                   </text>
                 )}
-                <text x={cx} y={height - 9} textAnchor="middle" fill="#94a3b8" fontSize={11}>
+                <text x={cx} y={height - 9} textAnchor="middle" fill="var(--ss-text-faint)" fontSize={11}>
                   {pt.label}
                 </text>
               </g>
@@ -445,7 +450,6 @@ export function CurveEditor({
 
       <div className="shaper-bar">
         <div className="shaper-group">
-          <span className="control-label">Range</span>
           <div className="segmented">
             {(["all", "early", "mid", "late"] as const).map((r) => (
               <button
@@ -458,9 +462,6 @@ export function CurveEditor({
               </button>
             ))}
           </div>
-        </div>
-
-        <div className="shaper-group">
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => applyShock("mul110")}>
             {isOverlay ? "+$10M" : "×1.10"}
           </button>
@@ -471,15 +472,15 @@ export function CurveEditor({
             {isOverlay ? "+$15M" : "+50 bps"}
           </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => applyShock("ramp")}>
-            Smooth Ramp
+            Ramp
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={() => applyShock("reset")}>
-            Reset Slice
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => applyShock("reset")}>
+            Reset slice
           </button>
         </div>
 
         <label className="shaper-slider">
-          <span className="control-label">Shift</span>
+          <span className="ctrl-label">Shift</span>
           <input
             type="range"
             min={isOverlay ? -30 : -150}
@@ -490,6 +491,6 @@ export function CurveEditor({
           />
         </label>
       </div>
-    </div>
+    </section>
   );
 }

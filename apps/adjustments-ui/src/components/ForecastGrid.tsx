@@ -11,20 +11,9 @@ interface ForecastGridProps {
   timeAxisName: string;
   metricMeta: ColumnMeta | undefined;
   displayMode: "adj" | "base" | "delta";
+  theme: "light" | "dark";
   onCellQuickTweak: (dimValue: string, period: string | number | null) => void;
 }
-
-const gridTheme = themeQuartz.withParams({
-  backgroundColor: "#0f172a",
-  foregroundColor: "#e2e8f0",
-  headerBackgroundColor: "#1e293b",
-  headerTextColor: "#cbd5e1",
-  borderColor: "#334155",
-  rowHoverColor: "#1e293b",
-  oddRowBackgroundColor: "#111b30",
-  fontSize: 12,
-  fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
-});
 
 type PivotRow = Record<string, string | number>;
 
@@ -34,10 +23,39 @@ export function ForecastGrid({
   timeAxisName,
   metricMeta,
   displayMode,
+  theme,
   onCellQuickTweak,
 }: ForecastGridProps) {
   const unit = metricMeta?.unit ?? "usd";
   const isAvg = metricMeta?.agg === "weighted_avg";
+
+  const gridTheme = useMemo(
+    () =>
+      theme === "dark"
+        ? themeQuartz.withParams({
+            backgroundColor: "#16191f",
+            foregroundColor: "#eceef2",
+            headerBackgroundColor: "#1a1e25",
+            headerTextColor: "#9aa3b0",
+            borderColor: "rgba(255, 255, 255, 0.08)",
+            rowHoverColor: "#1e222a",
+            oddRowBackgroundColor: "#181b22",
+            fontSize: 12,
+            fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+          })
+        : themeQuartz.withParams({
+            backgroundColor: "#ffffff",
+            foregroundColor: "#1c242b",
+            headerBackgroundColor: "#fbfbfa",
+            headerTextColor: "#5b6872",
+            borderColor: "rgba(0, 0, 0, 0.065)",
+            rowHoverColor: "#f6f5f4",
+            oddRowBackgroundColor: "#fcfcfb",
+            fontSize: 12,
+            fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+          }),
+    [theme],
+  );
 
   const { rowData, periods } = useMemo(() => {
     if (!arrowTable || !metricMeta) return { rowData: [] as PivotRow[], periods: [] as (string | number)[] };
@@ -102,32 +120,38 @@ export function ForecastGrid({
   }, [arrowTable, groupByDim, timeAxisName, metricMeta, displayMode, isAvg]);
 
   const colDefs = useMemo<ColDef<PivotRow>[]>(() => {
+    const dimLabel = groupByDim.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
     const dimDef: ColDef<PivotRow> = {
       field: "__dimValue",
-      headerName: groupByDim.replace("_", " ").toUpperCase(),
+      headerName: dimLabel,
       pinned: "left",
-      minWidth: 140,
-      cellStyle: { fontWeight: 600, color: "#f8fafc", cursor: "pointer" },
+      minWidth: 150,
+      cellStyle: { fontWeight: 500, cursor: "pointer" },
     };
+
+    const goodColor = theme === "dark" ? "#4ade80" : "#15803d";
+    const badColor = theme === "dark" ? "#f87171" : "#c53030";
+    const mutedColor = theme === "dark" ? "#6c7482" : "#8b96a0";
 
     const pDefs: ColDef<PivotRow>[] = periods.map((p) => {
       const pKey = String(p);
       return {
         field: `p_${pKey}`,
         headerName: formatPeriodLabel(p, timeAxisName),
-        minWidth: 96,
+        minWidth: 94,
         type: "rightAligned",
         valueFormatter: (params) => formatMetric(Number(params.value ?? 0), unit, displayMode === "delta"),
         cellStyle: (params): Record<string, string | number> => {
           const v = Number(params.value ?? 0);
           if (displayMode === "delta" && Math.abs(v) > 1e-6) {
             return {
-              color: v > 0 ? "#fbbf24" : "#34d399",
-              fontWeight: 600,
+              color: isDeltaFavorable(v, metricMeta?.polarity) ? goodColor : badColor,
+              fontWeight: 500,
+              fontVariantNumeric: "tabular-nums",
               cursor: "pointer",
             };
           }
-          return { cursor: "pointer" };
+          return { fontVariantNumeric: "tabular-nums", cursor: "pointer" };
         },
       };
     });
@@ -137,37 +161,38 @@ export function ForecastGrid({
       {
         field: "__adjTotal",
         headerName: `Adj ${summaryLabel}`,
-        minWidth: 118,
+        minWidth: 112,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit),
-        cellStyle: { fontWeight: 700, color: "#f8fafc" },
+        cellStyle: { fontWeight: 600, fontVariantNumeric: "tabular-nums" },
       },
       {
         field: "__baseTotal",
         headerName: `Base ${summaryLabel}`,
-        minWidth: 118,
+        minWidth: 112,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit),
-        cellStyle: { color: "#94a3b8" },
+        cellStyle: { color: mutedColor, fontVariantNumeric: "tabular-nums" },
       },
       {
         field: "__deltaTotal",
         headerName: "Delta",
-        minWidth: 110,
+        minWidth: 108,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit, true),
         cellStyle: (p): Record<string, string | number> => {
           const v = Number(p.value ?? 0);
           return {
-            color: Math.abs(v) < 1e-6 ? "#64748b" : isDeltaFavorable(v, metricMeta?.polarity) ? "#34d399" : "#f87171",
+            color: Math.abs(v) < 1e-6 ? mutedColor : isDeltaFavorable(v, metricMeta?.polarity) ? goodColor : badColor,
             fontWeight: 600,
+            fontVariantNumeric: "tabular-nums",
           };
         },
       },
       {
         field: "__deltaPct",
         headerName: "Delta %",
-        minWidth: 88,
+        minWidth: 84,
         type: "rightAligned",
         valueFormatter: (p) => {
           const v = Number(p.value ?? 0);
@@ -176,14 +201,15 @@ export function ForecastGrid({
         cellStyle: (p): Record<string, string | number> => {
           const v = Number(p.value ?? 0);
           return {
-            color: Math.abs(v) < 1e-6 ? "#64748b" : isDeltaFavorable(v, metricMeta?.polarity) ? "#34d399" : "#f87171",
+            color: Math.abs(v) < 1e-6 ? mutedColor : isDeltaFavorable(v, metricMeta?.polarity) ? goodColor : badColor,
+            fontVariantNumeric: "tabular-nums",
           };
         },
       },
     ];
 
     return [dimDef, ...pDefs, ...summaryDefs];
-  }, [groupByDim, periods, timeAxisName, unit, displayMode, isAvg]);
+  }, [groupByDim, periods, timeAxisName, unit, displayMode, isAvg, metricMeta?.polarity, theme]);
 
   const handleCellClicked = (ev: CellClickedEvent<PivotRow>) => {
     const dimVal = ev.data?.__dimValue;
@@ -199,15 +225,13 @@ export function ForecastGrid({
   };
 
   return (
-    <div className="panel grid-panel">
-      <div className="panel-header">
+    <section className="matrix-section">
+      <div className="section-head">
         <div>
-          <span className="panel-title">{metricMeta?.label ?? "Forecast"} Matrix</span>
-          <span className="panel-subtitle">
-            Arrow IPC + DuckDB roll-up · Click any cell to pre-fill the Precision Form
-          </span>
+          <div className="section-title">{metricMeta?.label ?? "Forecast"} matrix</div>
+          <div className="section-sub">Arrow IPC + DuckDB roll-up · Click any cell to pre-fill the precision form</div>
         </div>
-        <span className="chip">{rowData.length} cohorts shown</span>
+        <span className="chip">{rowData.length} cohorts</span>
       </div>
       <div className="ag-wrapper">
         <AgGridReact<PivotRow>
@@ -216,11 +240,11 @@ export function ForecastGrid({
           columnDefs={colDefs}
           defaultColDef={{ sortable: true, resizable: true, flex: 1 }}
           onCellClicked={handleCellClicked}
-          rowHeight={32}
-          headerHeight={34}
+          rowHeight={34}
+          headerHeight={36}
           animateRows={false}
         />
       </div>
-    </div>
+    </section>
   );
 }

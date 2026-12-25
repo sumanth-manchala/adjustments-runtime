@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
-import { Trash2, X } from "lucide-react";
+import { History, Play, Trash2, X } from "lucide-react";
 import { api, formatMetric, isDeltaFavorable } from "./api/client";
 import type {
   AdjustmentRule,
@@ -14,11 +14,22 @@ import { CurveEditor } from "./components/CurveEditor";
 import { FilterBar } from "./components/FilterBar";
 import { ForecastGrid } from "./components/ForecastGrid";
 import { RulesSidebar } from "./components/RulesSidebar";
+import { StageshowDemoModal } from "./components/StageshowDemoModal";
 import { TopBar } from "./components/TopBar";
+
+function splitUsdParts(value: number): { main: string; frac: string } {
+  const formatted = Math.abs(value).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const [whole, dec] = formatted.split(".");
+  return { main: `${value < 0 ? "-" : ""}$${whole}`, frac: `.${dec}M` };
+}
 
 export default function App() {
   const qc = useQueryClient();
 
+  const [theme, setTheme] = useState<"light" | "dark">("light");
   const [selectedModelId, setSelectedModelId] = useState("");
   const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -43,13 +54,18 @@ export default function App() {
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // Review & Publish / Drafts & History modals
+  // Modals
   const [publishOpen, setPublishOpen] = useState(false);
   const [pkgName, setPkgName] = useState("");
   const [pkgNotes, setPkgNotes] = useState("");
   const [pkgUser, setPkgUser] = useState("modeler");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTab, setHistoryTab] = useState<"drafts" | "commits">("drafts");
+  const [demoOpen, setDemoOpen] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -141,7 +157,6 @@ export default function App() {
 
   const schema = schemaQ.data ?? null;
 
-  // Initialize filters, scenario_axis, primary time_axis, input curve, group-by & output metric
   useEffect(() => {
     if (!schema) return;
     const initFilters: Record<string, (string | number)[]> = {};
@@ -163,7 +178,6 @@ export default function App() {
     setActiveMetric(schema.primary_metric);
   }, [schema?.session_id]);
 
-  // Evaluate rules -> fetch Arrow IPC slices (matrix, output series, input curve series)
   useEffect(() => {
     if (
       !sessionId ||
@@ -246,14 +260,15 @@ export default function App() {
     enabled: !!selectedModelId && historyOpen,
   });
 
+  const currentModel = models.find((m) => m.model_id === selectedModelId);
   const metricMeta = useMemo(() => schema?.manifest.columns[activeMetric], [schema, activeMetric]);
   const inputMeta = useMemo(() => schema?.manifest.columns[activeInputMetric], [schema, activeInputMetric]);
   const timeAxisMeta = useMemo(() => schema?.manifest.columns[activeTimeAxis], [schema, activeTimeAxis]);
 
-  const scenarioAxisName = schema?.manifest.scenario_axis?.name ?? null;
-  const activeScenario = scenarioAxisName && filters[scenarioAxisName]?.[0]
-    ? String(filters[scenarioAxisName][0])
-    : null;
+  const scenarioAxis = schema?.manifest.scenario_axis ?? null;
+  const scenarioAxisName = scenarioAxis?.name ?? null;
+  const activeScenario =
+    scenarioAxisName && filters[scenarioAxisName]?.[0] ? String(filters[scenarioAxisName][0]) : null;
 
   const handleSelectModel = (modelId: string) => {
     const m = models.find((x) => x.model_id === modelId);
@@ -378,97 +393,191 @@ export default function App() {
   const kpiBase = attrQ.data?.steps[0]?.value ?? 0;
   const kpiFinal = attrQ.data?.steps[attrQ.data.steps.length - 1]?.value ?? 0;
   const kpiDelta = kpiFinal - kpiBase;
+  const kpiPct = Math.abs(kpiBase) > 1e-12 ? (kpiDelta / Math.abs(kpiBase)) * 100 : 0;
+  const heroUsd = metricMeta?.unit === "usd" ? splitUsdParts(kpiFinal) : null;
+  const activeRuleCount = rules.filter((r) => r.enabled).length;
 
   return (
-    <div className="app-shell">
-      <TopBar
-        models={models}
-        selectedModelId={selectedModelId}
-        selectedSnapshotId={selectedSnapshotId}
-        onSelectModel={handleSelectModel}
-        onSelectSnapshot={setSelectedSnapshotId}
-        session={sessionQ.data ?? null}
-        evalLatencyMs={evalMeta?.latency ?? null}
-        cacheHit={evalMeta?.hit ?? null}
-        storageInfo={healthQ.data ?? null}
-        ruleCount={rules.filter((r) => r.enabled).length}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
-        onUndo={handleUndo}
-        onRedo={handleRedo}
-        onReset={() => updateRules(() => [])}
-        onOpenPublish={() => setPublishOpen(true)}
-        onOpenHistory={() => setHistoryOpen(true)}
-      />
-
-      {errorBanner && (
-        <div className="error-banner">
-          <span>{errorBanner}</span>
-          <button className="icon-btn" onClick={() => setErrorBanner(null)}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
-
-      {!schema ? (
-        <div className="loading-state">
-          <div className="loading-card">
-            <div className="loading-title">
-              {sessionQ.data?.status === "FAILED"
-                ? "Worker failed to start"
-                : "Preparing Curve Studio workspace…"}
-            </div>
-            <div className="loading-sub">
-              {sessionQ.data?.error ??
-                sessionQ.data?.status_detail ??
-                "Run `pixi run seed-reset` if no Iceberg snapshots exist yet."}
-            </div>
+    <div className="app-frame">
+      {/* Left Navigation Rail (Stageshow Sidebar App Anatomy) */}
+      <nav className="nav-rail" aria-label="Models and scenarios">
+        <div className="wordmark">
+          <div className="wordmark-name">Adjustments</div>
+          <div className="wordmark-meta">
+            {healthQ.data ? `${healthQ.data.storage_mode} · ${healthQ.data.db_dialect}` : "CCAR Curve Studio"}
           </div>
         </div>
-      ) : (
-        <>
-          <FilterBar
-            schema={schema}
-            filters={filters}
-            onFilterChange={handleFilterChange}
-            activeTimeAxis={activeTimeAxis}
-            onTimeAxisChange={setActiveTimeAxis}
-            activeInputMetric={activeInputMetric}
-            onInputMetricChange={setActiveInputMetric}
-            groupByDim={groupByDim}
-            onGroupByChange={setGroupByDim}
-            activeMetric={activeMetric}
-            onMetricChange={setActiveMetric}
-            displayMode={displayMode}
-            onDisplayModeChange={setDisplayMode}
-          />
 
-          <div className="workspace">
-            <main className="workspace-main">
-              <div className="kpi-strip">
-                <div className="kpi-card">
-                  <div className="kpi-label">Base {metricMeta?.label}</div>
-                  <div className="kpi-value mono">{formatMetric(kpiBase, metricMeta?.unit)}</div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">Adjusted {metricMeta?.label}</div>
-                  <div className="kpi-value mono accent">{formatMetric(kpiFinal, metricMeta?.unit)}</div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">Total Delta</div>
-                  <div className={`kpi-value mono ${Math.abs(kpiDelta) < 1e-6 ? "" : isDeltaFavorable(kpiDelta, metricMeta?.polarity) ? "pos" : "neg"}`}>
-                    {formatMetric(kpiDelta, metricMeta?.unit, true)}
-                  </div>
-                </div>
-                <div className="kpi-card">
-                  <div className="kpi-label">Active Layers / Hash</div>
-                  <div className="kpi-value mono">
-                    {rules.filter((r) => r.enabled).length} <span className="kpi-hash">· {evalMeta?.hash ?? "base"}</span>
-                  </div>
-                </div>
+        <div className="rail-group">
+          <div className="rail-label">Models</div>
+          {models.map((m) => (
+            <button
+              key={m.model_id}
+              className={`rail-item ${m.model_id === selectedModelId ? "active" : ""}`}
+              onClick={() => handleSelectModel(m.model_id)}
+            >
+              <span className="rail-item-title">{m.display_name}</span>
+              <span className="rail-item-sub">{m.version} · {m.snapshots.length} snapshots</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="rail-group">
+          <div className="rail-label">Iceberg snapshot</div>
+          <div className="rail-select-wrap">
+            <select
+              className="select select-sm select-full mono"
+              value={selectedSnapshotId}
+              onChange={(e) => setSelectedSnapshotId(e.target.value)}
+              disabled={!currentModel || currentModel.snapshots.length === 0}
+              aria-label="Iceberg snapshot"
+            >
+              {(currentModel?.snapshots ?? []).map((s, idx) => (
+                <option key={s.snapshot_id} value={s.snapshot_id}>
+                  {idx === 0 ? "Latest" : `v-${idx}`} · {s.snapshot_id.slice(-8)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {scenarioAxis && schema && (
+          <div className="rail-group">
+            <div className="rail-label">{scenarioAxis.label}</div>
+            <div className="scenario-stack" role="group" aria-label={scenarioAxis.label}>
+              {(schema.dimension_values[scenarioAxis.name] ?? []).map((val) => {
+                const active = (filters[scenarioAxis.name] ?? []).includes(val);
+                return (
+                  <button
+                    key={String(val)}
+                    className={`scenario-row ${active ? "active" : ""}`}
+                    onClick={() => handleFilterChange(scenarioAxis.name, String(val))}
+                  >
+                    <span className="scenario-dot" />
+                    <span>{String(val)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="rail-footer">
+          <button className="rail-link" onClick={() => setHistoryOpen(true)}>
+            <History size={14} strokeWidth={1.75} />
+            <span>Drafts &amp; history</span>
+          </button>
+          <button className="rail-link" onClick={() => setDemoOpen(true)}>
+            <Play size={14} strokeWidth={1.75} />
+            <span>Watch walkthrough</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Center Primary Surface */}
+      <main className="main-surface">
+        <TopBar
+          activeModelName={currentModel?.display_name ?? "Curve Studio"}
+          session={sessionQ.data ?? null}
+          evalLatencyMs={evalMeta?.latency ?? null}
+          cacheHit={evalMeta?.hit ?? null}
+          ruleCount={activeRuleCount}
+          theme={theme}
+          onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+          onReset={() => updateRules(() => [])}
+          onOpenPublish={() => setPublishOpen(true)}
+        />
+
+        {errorBanner && (
+          <div className="error-banner">
+            <span>{errorBanner}</span>
+            <button className="icon-btn" onClick={() => setErrorBanner(null)}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {!schema ? (
+          <div className="loading-state">
+            <div className="loading-card">
+              <div className="loading-title">
+                {sessionQ.data?.status === "FAILED"
+                  ? "Worker failed to start"
+                  : "Loading Iceberg snapshot…"}
               </div>
+              <div className="loading-sub">
+                {sessionQ.data?.error ??
+                  sessionQ.data?.status_detail ??
+                  "Run `pixi run seed-reset` if no Iceberg snapshots exist yet."}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <FilterBar
+              schema={schema}
+              filters={filters}
+              onFilterChange={handleFilterChange}
+              activeTimeAxis={activeTimeAxis}
+              onTimeAxisChange={setActiveTimeAxis}
+              activeInputMetric={activeInputMetric}
+              onInputMetricChange={setActiveInputMetric}
+              groupByDim={groupByDim}
+              onGroupByChange={setGroupByDim}
+              activeMetric={activeMetric}
+              onMetricChange={setActiveMetric}
+              displayMode={displayMode}
+              onDisplayModeChange={setDisplayMode}
+            />
 
-              <div className="studio-grid">
+            <div className="workspace-scroll">
+              {/* FinanceLook Hero Metric Band */}
+              <section className="hero-band">
+                <div className="hero-left">
+                  <div className="hero-eyebrow">
+                    Adjusted {metricMeta?.label ?? "Output"}{activeScenario ? ` · ${activeScenario}` : ""}
+                  </div>
+                  <div className="hero-figure-row">
+                    <div className="hero-figure num">
+                      {heroUsd ? (
+                        <>
+                          {heroUsd.main}
+                          <span className="hero-figure-frac">{heroUsd.frac}</span>
+                        </>
+                      ) : (
+                        formatMetric(kpiFinal, metricMeta?.unit)
+                      )}
+                    </div>
+                    <span
+                      className={`hero-delta num ${
+                        Math.abs(kpiDelta) < 1e-6
+                          ? ""
+                          : isDeltaFavorable(kpiDelta, metricMeta?.polarity)
+                            ? "pos"
+                            : "neg"
+                      }`}
+                    >
+                      {formatMetric(kpiDelta, metricMeta?.unit, true)} ({kpiPct >= 0 ? "+" : ""}
+                      {kpiPct.toFixed(2)}%)
+                    </span>
+                  </div>
+                  <div className="hero-sub num">
+                    Base forecast {formatMetric(kpiBase, metricMeta?.unit)}
+                  </div>
+                </div>
+                <div className="hero-meta mono">
+                  <span>{activeRuleCount} active {activeRuleCount === 1 ? "layer" : "layers"}</span>
+                  <span>·</span>
+                  <span>{evalMeta?.hash ?? "base"}</span>
+                </div>
+              </section>
+
+              {/* Flush Curve Studio Split */}
+              <div className="studio-split">
                 <CurveEditor
                   inputSeriesTable={inputSeriesTable}
                   timeAxisName={activeTimeAxis}
@@ -486,6 +595,7 @@ export default function App() {
                   timeAxisName={activeTimeAxis}
                   metricMeta={metricMeta}
                   attributionSteps={attrQ.data?.steps ?? []}
+                  theme={theme}
                 />
               </div>
 
@@ -495,43 +605,55 @@ export default function App() {
                 timeAxisName={activeTimeAxis}
                 metricMeta={metricMeta}
                 displayMode={displayMode}
+                theme={theme}
                 onCellQuickTweak={(dimVal, period) =>
                   setQuickDraft({ dim: groupByDim, value: dimVal, period })
                 }
               />
-            </main>
+            </div>
+          </>
+        )}
+      </main>
 
-            <RulesSidebar
-              schema={schema}
-              activeTimeAxis={activeTimeAxis}
-              activeScenario={activeScenario}
-              rules={rules}
-              onAddRule={(r) => updateRules((prev) => [...prev, r])}
-              onToggleRule={(id) =>
-                updateRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
-              }
-              onMoveRule={handleMoveRule}
-              onDeleteRule={(id) => updateRules((prev) => prev.filter((r) => r.id !== id))}
-              onClearRules={() => updateRules(() => [])}
-              quickDraft={quickDraft}
-            />
+      {/* Right Inspector Rail */}
+      {schema ? (
+        <RulesSidebar
+          schema={schema}
+          activeTimeAxis={activeTimeAxis}
+          activeScenario={activeScenario}
+          rules={rules}
+          onAddRule={(r) => updateRules((prev) => [...prev, r])}
+          onToggleRule={(id) =>
+            updateRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
+          }
+          onMoveRule={handleMoveRule}
+          onDeleteRule={(id) => updateRules((prev) => prev.filter((r) => r.id !== id))}
+          onClearRules={() => updateRules(() => [])}
+          quickDraft={quickDraft}
+        />
+      ) : (
+        <aside className="inspector-rail">
+          <div className="inspector-body">
+            <div className="inspector-heading">Layer stack</div>
+            <p className="inspector-hint">Waiting for schema metadata…</p>
           </div>
-        </>
+        </aside>
       )}
 
+      {/* Review & Publish Modal */}
       {publishOpen && (
         <div className="modal-backdrop" onClick={() => setPublishOpen(false)}>
           <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>Review &amp; Publish Adjustment Package (SR 11-7)</span>
-              <button className="icon-btn" onClick={() => setPublishOpen(false)}>
-                <X size={16} />
+              <span>Review &amp; publish package (SR 11-7)</span>
+              <button className="icon-btn" onClick={() => setPublishOpen(false)} aria-label="Close">
+                <X size={15} strokeWidth={1.75} />
               </button>
             </div>
             <form onSubmit={handlePublishCommit} className="modal-body">
               <div className="field-grid-2">
                 <div className="field-row">
-                  <label>Package Name</label>
+                  <label>Package name</label>
                   <input
                     className="input"
                     required
@@ -541,7 +663,7 @@ export default function App() {
                   />
                 </div>
                 <div className="field-row">
-                  <label>Reviewer / Modeler</label>
+                  <label>Reviewer / modeler</label>
                   <input
                     className="input"
                     value={pkgUser}
@@ -550,7 +672,7 @@ export default function App() {
                 </div>
               </div>
               <div className="field-row">
-                <label>Executive Rationale &amp; Sunset Plan</label>
+                <label>Executive rationale &amp; sunset plan</label>
                 <textarea
                   className="textarea"
                   rows={2}
@@ -560,8 +682,8 @@ export default function App() {
                 />
               </div>
               <div className="review-rules">
-                {rules.filter((r) => r.enabled).length === 0 ? (
-                  <div className="empty-stack">No active adjustments — saving records baseline parity.</div>
+                {activeRuleCount === 0 ? (
+                  <div className="empty-state">No active adjustments — saving records baseline parity.</div>
                 ) : (
                   rules
                     .filter((r) => r.enabled)
@@ -578,7 +700,7 @@ export default function App() {
                 )}
               </div>
               <div className="commit-summary mono">
-                Snapshot: {selectedSnapshotId} · Active Rules: {rules.filter((r) => r.enabled).length} · Base:{" "}
+                Snapshot: {selectedSnapshotId} · Active rules: {activeRuleCount} · Base:{" "}
                 {formatMetric(kpiBase, metricMeta?.unit)} → Adjusted: {formatMetric(kpiFinal, metricMeta?.unit)} (
                 {formatMetric(kpiDelta, metricMeta?.unit, true)})
               </div>
@@ -587,10 +709,10 @@ export default function App() {
                   Cancel
                 </button>
                 <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
-                  Save Draft
+                  Save draft
                 </button>
                 <button type="submit" className="btn btn-primary">
-                  Publish Immutable Commit
+                  Publish immutable commit
                 </button>
               </div>
             </form>
@@ -598,39 +720,40 @@ export default function App() {
         </div>
       )}
 
+      {/* Drafts & Published History Modal */}
       {historyOpen && (
         <div className="modal-backdrop" onClick={() => setHistoryOpen(false)}>
           <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <span>Drafts &amp; Published History · {selectedModelId}</span>
-              <button className="icon-btn" onClick={() => setHistoryOpen(false)}>
-                <X size={16} />
+              <span>Drafts &amp; published history · {selectedModelId}</span>
+              <button className="icon-btn" onClick={() => setHistoryOpen(false)} aria-label="Close">
+                <X size={15} strokeWidth={1.75} />
               </button>
             </div>
             <div className="modal-tabs">
               <button
-                className={`sidebar-tab ${historyTab === "drafts" ? "active" : ""}`}
+                className={`inspector-tab ${historyTab === "drafts" ? "active" : ""}`}
                 onClick={() => setHistoryTab("drafts")}
               >
-                Saved Drafts ({(draftsQ.data ?? []).length})
+                Saved drafts ({(draftsQ.data ?? []).length})
               </button>
               <button
-                className={`sidebar-tab ${historyTab === "commits" ? "active" : ""}`}
+                className={`inspector-tab ${historyTab === "commits" ? "active" : ""}`}
                 onClick={() => setHistoryTab("commits")}
               >
-                Published Commits ({(commitsQ.data ?? []).length})
+                Published commits ({(commitsQ.data ?? []).length})
               </button>
             </div>
             <div className="modal-body history-list">
               {historyTab === "drafts" ? (
                 (draftsQ.data ?? []).length === 0 ? (
-                  <div className="empty-stack">No WIP drafts saved yet for this model.</div>
+                  <div className="empty-state">No WIP drafts saved yet for this model.</div>
                 ) : (
                   (draftsQ.data ?? []).map((d) => (
                     <div key={d.id} className="history-card">
                       <div className="history-top">
                         <strong>{d.name}</strong>
-                        <span className="mono chip">DRAFT · {d.stack_hash}</span>
+                        <span className="mono chip">Draft · {d.stack_hash}</span>
                       </div>
                       <div className="history-meta mono">
                         {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · snap {d.snapshot_id.slice(-8)} ·{" "}
@@ -649,17 +772,17 @@ export default function App() {
                             showToast(`Resumed draft "${d.name}".`);
                           }}
                         >
-                          Resume Draft
+                          Resume draft
                         </button>
                         <button className="icon-btn danger" onClick={() => handleDeleteDraft(d.id)} title="Delete draft">
-                          <Trash2 size={13} />
+                          <Trash2 size={14} strokeWidth={1.75} />
                         </button>
                       </div>
                     </div>
                   ))
                 )
               ) : (commitsQ.data ?? []).length === 0 ? (
-                <div className="empty-stack">No committed adjustment sets yet for this model.</div>
+                <div className="empty-state">No published commits yet for this model.</div>
               ) : (
                 (commitsQ.data ?? []).map((c) => (
                   <div key={c.id} className="history-card">
@@ -682,7 +805,7 @@ export default function App() {
                           showToast(`Loaded commit "${c.name}".`);
                         }}
                       >
-                        Load Into Sandbox
+                        Load into sandbox
                       </button>
                     </div>
                   </div>
@@ -692,6 +815,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {demoOpen && <StageshowDemoModal theme={theme} onClose={() => setDemoOpen(false)} />}
 
       {toastMsg && <div className="toast">{toastMsg}</div>}
     </div>
