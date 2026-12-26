@@ -195,8 +195,8 @@ export function CurveEditor({
   }, [points, rangePreset]);
 
   const width = 620;
-  const height = 276;
-  const pad = { l: 58, r: 22, t: 30, b: 30 };
+  const height = 240;
+  const pad = { l: 54, r: 20, t: 26, b: 26 };
   const plotW = width - pad.l - pad.r;
   const plotH = height - pad.t - pad.b;
 

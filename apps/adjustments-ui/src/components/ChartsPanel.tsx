@@ -86,8 +86,15 @@ export function ChartsPanel({
       wfChart.current?.resize();
     };
     window.addEventListener("resize", onResize);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => onResize());
+      ro.observe(comboRef.current);
+      ro.observe(waterfallRef.current);
+    }
     return () => {
       window.removeEventListener("resize", onResize);
+      ro?.disconnect();
       comboChart.current?.dispose();
       wfChart.current?.dispose();
     };
@@ -181,33 +188,37 @@ export function ChartsPanel({
         legend: {
           type: compareSeries.length > 0 ? "scroll" : "plain",
           data: ["Base", "Adjusted", "Delta", ...compareLegendNames],
-          textStyle: { color: pal.label, fontSize: 11 },
+          textStyle: { color: pal.label, fontSize: 10.5 },
           pageTextStyle: { color: pal.label, fontSize: 10 },
           pageIconColor: pal.label,
           pageIconInactiveColor: pal.axis,
+          itemWidth: 14,
+          itemHeight: 8,
+          itemGap: 10,
           top: 0,
-          left: 48,
-          right: 48,
+          left: "center",
         },
-        grid: { left: 50, right: 44, top: 42, bottom: 24 },
+        grid: { left: 46, right: 40, top: 38, bottom: 22 },
         xAxis: {
           type: "category",
           data: labels,
-          axisLabel: { color: pal.label, fontSize: 11 },
+          axisLabel: { color: pal.label, fontSize: 10.5 },
           axisLine: { lineStyle: { color: pal.axis } },
         },
         yAxis: [
           {
             type: "value",
-            name: unitSuffix ? `${metricMeta.unit === "usd" ? "$ " : ""}${unitSuffix}` : "",
-            nameTextStyle: { color: pal.label, fontSize: 10 },
+            name: unitSuffix ? `${metricMeta.unit === "usd" ? "$" : ""}${unitSuffix}` : "",
+            nameGap: 8,
+            nameTextStyle: { color: pal.label, fontSize: 10, align: "right" },
             axisLabel: { color: pal.label, fontSize: 10 },
             splitLine: { lineStyle: { color: pal.grid } },
           },
           {
             type: "value",
-            name: "Delta",
-            nameTextStyle: { color: pal.delta, fontSize: 10 },
+            name: "Δ",
+            nameGap: 8,
+            nameTextStyle: { color: pal.delta, fontSize: 10, align: "left" },
             axisLabel: { color: pal.delta, fontSize: 10 },
             splitLine: { show: false },
           },

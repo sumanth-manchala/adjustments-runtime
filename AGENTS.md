@@ -62,3 +62,12 @@ Every UI feature and refactor **must** satisfy WCAG 2.1 Level AA in **both Light
 
 ### 4.5 Verification
 - After UI changes, verify both Light and Dark themes pass `axe-core` WCAG 2.1 AA (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) with **0 violations** on the main workspace and open modals, plus `pixi run ui-build`.
+
+---
+
+## 5. Responsive & 14-Inch Laptop Layout Discipline
+Most CCAR modellers work on 14-inch corporate laptops (`1280×720` at 150% Windows scaling, `1366×768`, `1440×820`, and `1512×860` MacBook Pro 14"). Keep the UI comfortable on those viewports:
+- **Zero horizontal overflow:** Never allow the document or TopBar to overflow horizontally at `1280×720` with both sidebars open.
+- **Collapsible side rails:** Preserve the Left (`#nav-rail`) and Right (`#inspector-rail`) toggle controls in `TopBar` (`aria-expanded` + `aria-controls`) and keep `ResizeObserver` wired on all ECharts instances so charts reflow immediately when toggling focus mode.
+- **Above-the-fold budget at `1280×720`:** Keep `FilterBar` within 2 compact rows and avoid adding fixed chrome above `.workspace-scroll` that pushes the Curve Studio shaper bar or SR 11-7 waterfall below the `720px` fold.
+- **Viewport-safe modals:** Every `.modal` must keep `max-height: calc(100dvh - 32px)` with scrollable `.modal-body` so dialogs never clip vertically on `720px`-tall screens.

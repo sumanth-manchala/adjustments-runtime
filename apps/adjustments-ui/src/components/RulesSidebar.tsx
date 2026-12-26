@@ -274,7 +274,7 @@ export function RulesSidebar({
   };
 
   return (
-    <aside className="inspector-rail" aria-label="Adjustment layers and precision form">
+    <aside id="inspector-rail" className="inspector-rail" aria-label="Adjustment layers and precision form">
       <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
         <button
           type="button"

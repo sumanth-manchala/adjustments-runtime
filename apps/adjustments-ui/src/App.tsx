@@ -32,6 +32,12 @@ export default function App() {
   const qc = useQueryClient();
 
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [leftRailOpen, setLeftRailOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1120 : true,
+  );
+  const [rightRailOpen, setRightRailOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 1024 : true,
+  );
   const [selectedModelId, setSelectedModelId] = useState("");
   const [selectedSnapshotId, setSelectedSnapshotId] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -587,12 +593,17 @@ export default function App() {
   const activeRuleCount = rules.filter((r) => r.enabled).length;
 
   return (
-    <div className="app-frame">
+    <div
+      className="app-frame"
+      data-left-open={leftRailOpen ? "true" : "false"}
+      data-right-open={rightRailOpen ? "true" : "false"}
+    >
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
       {/* Left Navigation Rail (Stageshow Sidebar App Anatomy) */}
-      <nav className="nav-rail" aria-label="Models and scenarios">
+      {leftRailOpen && (
+      <nav id="nav-rail" className="nav-rail" aria-label="Models and scenarios">
         <div className="wordmark">
           <div className="wordmark-name">Adjustments</div>
           <div className="wordmark-meta">
@@ -669,6 +680,7 @@ export default function App() {
           </button>
         </div>
       </nav>
+      )}
 
       {/* Center Primary Surface */}
       <main id="main-content" className="main-surface" tabIndex={-1}>
@@ -680,6 +692,10 @@ export default function App() {
           ruleCount={activeRuleCount}
           theme={theme}
           onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+          leftRailOpen={leftRailOpen}
+          rightRailOpen={rightRailOpen}
+          onToggleLeftRail={() => setLeftRailOpen((o) => !o)}
+          onToggleRightRail={() => setRightRailOpen((o) => !o)}
           canUndo={past.length > 0}
           canRedo={future.length > 0}
           onUndo={handleUndo}
@@ -816,13 +832,14 @@ export default function App() {
                 drillDownOptions={drillDownOptions}
                 onChangeDrillDownDim={(dim) => setDrillDownDim(dim && dim !== groupByDim ? dim : null)}
                 childArrowTable={childMatrixTable}
-                onCellQuickTweak={(dimVal, period, childDimVal) =>
+                onCellQuickTweak={(dimVal, period, childDimVal) => {
+                  setRightRailOpen(true);
                   setQuickDraft(
                     childDimVal && drillDownDim
                       ? { dim: drillDownDim, value: childDimVal, period }
                       : { dim: groupByDim, value: dimVal, period },
-                  )
-                }
+                  );
+                }}
               />
             </div>
           </>
@@ -830,29 +847,30 @@ export default function App() {
       </main>
 
       {/* Right Inspector Rail */}
-      {schema ? (
-        <RulesSidebar
-          schema={schema}
-          activeTimeAxis={activeTimeAxis}
-          activeScenario={activeScenario}
-          rules={rules}
-          onAddRule={(r) => updateRules((prev) => [...prev, r])}
-          onToggleRule={(id) =>
-            updateRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
-          }
-          onMoveRule={handleMoveRule}
-          onDeleteRule={(id) => updateRules((prev) => prev.filter((r) => r.id !== id))}
-          onClearRules={() => updateRules(() => [])}
-          quickDraft={quickDraft}
-        />
-      ) : (
-        <aside className="inspector-rail">
-          <div className="inspector-body">
-            <div className="inspector-heading">Layer stack</div>
-            <p className="inspector-hint">Waiting for schema metadata…</p>
-          </div>
-        </aside>
-      )}
+      {rightRailOpen &&
+        (schema ? (
+          <RulesSidebar
+            schema={schema}
+            activeTimeAxis={activeTimeAxis}
+            activeScenario={activeScenario}
+            rules={rules}
+            onAddRule={(r) => updateRules((prev) => [...prev, r])}
+            onToggleRule={(id) =>
+              updateRules((prev) => prev.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)))
+            }
+            onMoveRule={handleMoveRule}
+            onDeleteRule={(id) => updateRules((prev) => prev.filter((r) => r.id !== id))}
+            onClearRules={() => updateRules(() => [])}
+            quickDraft={quickDraft}
+          />
+        ) : (
+          <aside id="inspector-rail" className="inspector-rail">
+            <div className="inspector-body">
+              <div className="inspector-heading">Layer stack</div>
+              <p className="inspector-hint">Waiting for schema metadata…</p>
+            </div>
+          </aside>
+        ))}
 
       {/* Review & Publish Modal */}
       {publishOpen && (

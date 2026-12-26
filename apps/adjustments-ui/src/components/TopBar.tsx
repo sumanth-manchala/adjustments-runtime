@@ -1,4 +1,15 @@
-import { Download, GitCompareArrows, Loader2, Moon, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
+import {
+  Download,
+  GitCompareArrows,
+  Loader2,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Redo2,
+  RotateCcw,
+  Sun,
+  Undo2,
+} from "lucide-react";
 import type { SessionResponse } from "../api/types";
 
 interface TopBarProps {
@@ -9,6 +20,10 @@ interface TopBarProps {
   ruleCount: number;
   theme: "light" | "dark";
   onToggleTheme: () => void;
+  leftRailOpen: boolean;
+  rightRailOpen: boolean;
+  onToggleLeftRail: () => void;
+  onToggleRightRail: () => void;
   canUndo: boolean;
   canRedo: boolean;
   onUndo: () => void;
@@ -29,6 +44,10 @@ export function TopBar({
   ruleCount,
   theme,
   onToggleTheme,
+  leftRailOpen,
+  rightRailOpen,
+  onToggleLeftRail,
+  onToggleRightRail,
   canUndo,
   canRedo,
   onUndo,
@@ -41,13 +60,26 @@ export function TopBar({
   exportingPack = false,
 }: TopBarProps) {
   const isReady = session?.status === "READY";
+  const latencyText =
+    evalLatencyMs !== null
+      ? `${cacheHit ? "Cached" : "Evaluated"} ${evalLatencyMs.toFixed(1)} ms`
+      : null;
+
   const renderStatus = () => {
     if (!session) return null;
     if (session.status === "READY") {
+      const fullTitle = [
+        session.status_detail,
+        `${session.row_count.toLocaleString()} rows`,
+        latencyText,
+      ]
+        .filter(Boolean)
+        .join(" · ");
       return (
-        <span className="status-badge ready" title={session.status_detail}>
+        <span className="status-badge ready" title={fullTitle}>
           <span className="status-dot" />
-          Ready · {session.row_count.toLocaleString()} rows
+          <span>Ready</span>
+          <span className="status-rows"> · {session.row_count.toLocaleString()} rows</span>
         </span>
       );
     }
@@ -61,7 +93,7 @@ export function TopBar({
     }
     return (
       <span className="status-badge starting" title={session.status_detail}>
-        <Loader2 size={12} className="spin" />
+        <Loader2 size={12} className="spin" aria-hidden="true" />
         {session.status}
       </span>
     );
@@ -70,13 +102,22 @@ export function TopBar({
   return (
     <header className="topbar">
       <div className="topbar-left">
-        <h1 className="topbar-title">{activeModelName || "Curve Studio"}</h1>
+        <button
+          type="button"
+          className={`icon-btn rail-toggle-btn ${leftRailOpen ? "active" : ""}`}
+          onClick={onToggleLeftRail}
+          aria-expanded={leftRailOpen}
+          aria-controls="nav-rail"
+          title={leftRailOpen ? "Collapse models & scenarios sidebar" : "Expand models & scenarios sidebar"}
+          aria-label={leftRailOpen ? "Collapse models and scenarios sidebar" : "Expand models and scenarios sidebar"}
+        >
+          <PanelLeft size={15} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        <h1 className="topbar-title" title={activeModelName || "Curve Studio"}>
+          {activeModelName || "Curve Studio"}
+        </h1>
         <span aria-live="polite">{renderStatus()}</span>
-        {evalLatencyMs !== null && (
-          <span className="latency-pill mono">
-            {cacheHit ? "Cached" : "Evaluated"} {evalLatencyMs.toFixed(1)} ms
-          </span>
-        )}
+        {latencyText && <span className="latency-pill mono">{latencyText}</span>}
       </div>
 
       <div className="topbar-right">
@@ -132,9 +173,10 @@ export function TopBar({
             onClick={onOpenCompare}
             disabled={!isReady}
             title="Compare drafts and published commits side-by-side"
+            aria-label={`Compare scenarios${compareCount > 0 ? ` (${compareCount} active)` : ""}`}
           >
-            <GitCompareArrows size={13} strokeWidth={1.75} />
-            <span>Compare</span>
+            <GitCompareArrows size={13} strokeWidth={1.75} aria-hidden="true" />
+            <span className="btn-label-md">Compare</span>
             {compareCount > 0 && <span className="topbar-badge num">{compareCount}</span>}
           </button>
         )}
@@ -145,21 +187,43 @@ export function TopBar({
             onClick={onExportPack}
             disabled={!isReady || exportingPack}
             title="Download SR 11-7 audit evidence pack (.zip)"
+            aria-label={exportingPack ? "Exporting audit evidence pack" : "Export SR 11-7 audit pack"}
           >
             {exportingPack ? (
-              <Loader2 size={13} className="spin" />
+              <Loader2 size={13} className="spin" aria-hidden="true" />
             ) : (
-              <Download size={13} strokeWidth={1.75} />
+              <Download size={13} strokeWidth={1.75} aria-hidden="true" />
             )}
-            <span>{exportingPack ? "Exporting…" : "Export pack"}</span>
+            <span className="btn-label-md">
+              {exportingPack ? "Exporting…" : "Export"}
+              <span className="btn-label-lg"> pack</span>
+            </span>
           </button>
         )}
         <button
+          type="button"
           className="btn btn-primary"
           onClick={onOpenPublish}
           disabled={!isReady}
+          title="Review active layers, save WIP draft, or publish immutable commit"
         >
-          Review &amp; publish ({ruleCount})
+          <span className="btn-label-full">Review &amp; publish ({ruleCount})</span>
+          <span className="btn-label-compact">Publish ({ruleCount})</span>
+        </button>
+        <button
+          type="button"
+          className={`icon-btn rail-toggle-btn ${rightRailOpen ? "active" : ""}`}
+          onClick={onToggleRightRail}
+          aria-expanded={rightRailOpen}
+          aria-controls="inspector-rail"
+          title={rightRailOpen ? "Collapse layers & precision form sidebar" : "Expand layers & precision form sidebar"}
+          aria-label={
+            rightRailOpen
+              ? "Collapse adjustment layers and precision form sidebar"
+              : "Expand adjustment layers and precision form sidebar"
+          }
+        >
+          <PanelRight size={15} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
     </header>
