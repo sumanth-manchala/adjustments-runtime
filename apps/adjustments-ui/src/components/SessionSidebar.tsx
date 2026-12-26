@@ -110,6 +110,11 @@ export function SessionSidebar({
     return Object.entries(filters).filter(([k, vals]) => k !== scName && vals.length > 0).length;
   }, [filters, scenarioAxis]);
 
+  const activeScenarioEditCount =
+    (activeScenario ? (scenarioRuleCounts.get(activeScenario) ?? 0) : 0) +
+    (scenarioRuleCounts.get("__ALL__") ?? 0);
+  const activeInputEditCount = inputRuleCounts.get(activeInputMetric) ?? 0;
+
   const activeInputLabel =
     editableInputs.find((m) => m.name === activeInputMetric)?.label ?? activeInputMetric;
   const activeOutputLabel =
@@ -182,7 +187,22 @@ export function SessionSidebar({
               <div id="rail-section-context" className="rail-accordion-body">
                 {scenarioAxis && (
                   <div className="rail-field">
-                    <label htmlFor="rail-scenario-select">{scenarioAxis.label}</label>
+                    <div className="rail-field-head">
+                      <label htmlFor="rail-scenario-select">{scenarioAxis.label}</label>
+                      {activeScenarioEditCount > 0 && (
+                        <span
+                          className="edited-pill"
+                          tabIndex={0}
+                          role="note"
+                          aria-label={`${activeScenarioEditCount} active ${activeScenarioEditCount === 1 ? "edit" : "edits"} on ${activeScenario}`}
+                          data-tooltip={`${activeScenarioEditCount} active ${activeScenarioEditCount === 1 ? "layer" : "layers"} apply to ${activeScenario}`}
+                          title={`${activeScenarioEditCount} active ${activeScenarioEditCount === 1 ? "layer" : "layers"} apply to ${activeScenario}`}
+                        >
+                          <span className="edited-pill-dot" aria-hidden="true" />
+                          <span>Edited</span>
+                        </span>
+                      )}
+                    </div>
                     <select
                       id="rail-scenario-select"
                       className="select select-sm select-full"
@@ -191,12 +211,9 @@ export function SessionSidebar({
                     >
                       {(schema.dimension_values[scenarioAxis.name] ?? []).map((val) => {
                         const sVal = String(val);
-                        const cnt =
-                          (scenarioRuleCounts.get(sVal) ?? 0) +
-                          (scenarioRuleCounts.get("__ALL__") ?? 0);
                         return (
                           <option key={sVal} value={sVal}>
-                            {cnt > 0 ? `${sVal} (${cnt})` : sVal}
+                            {sVal}
                           </option>
                         );
                       })}
@@ -205,21 +222,33 @@ export function SessionSidebar({
                 )}
 
                 <div className="rail-field">
-                  <label htmlFor="rail-input-select">Adjust input</label>
+                  <div className="rail-field-head">
+                    <label htmlFor="rail-input-select">Adjust input</label>
+                    {activeInputEditCount > 0 && (
+                      <span
+                        className="edited-pill"
+                        tabIndex={0}
+                        role="note"
+                        aria-label={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "edit" : "edits"} on ${activeInputLabel}`}
+                        data-tooltip={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
+                        title={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
+                      >
+                        <span className="edited-pill-dot" aria-hidden="true" />
+                        <span>Edited</span>
+                      </span>
+                    )}
+                  </div>
                   <select
                     id="rail-input-select"
                     className="select select-sm select-full"
                     value={activeInputMetric}
                     onChange={(e) => onInputMetricChange(e.target.value)}
                   >
-                    {editableInputs.map((m) => {
-                      const cnt = inputRuleCounts.get(m.name) ?? 0;
-                      return (
-                        <option key={m.name} value={m.name}>
-                          {cnt > 0 ? `${m.label} (${cnt})` : m.label}
-                        </option>
-                      );
-                    })}
+                    {editableInputs.map((m) => (
+                      <option key={m.name} value={m.name}>
+                        {m.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

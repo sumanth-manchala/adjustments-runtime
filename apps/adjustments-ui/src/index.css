@@ -2732,7 +2732,7 @@ textarea:focus-visible,
   background: var(--ss-surface);
   border: 1px solid var(--ss-line);
   border-radius: var(--ss-radius-md);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .rail-accordion-head-row {
@@ -2802,10 +2802,71 @@ textarea:focus-visible,
   gap: 3px;
 }
 
+.rail-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
 .rail-field label {
   font-size: 11px;
   font-weight: 500;
   color: var(--ss-text-faint);
+}
+
+.edited-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 17px;
+  padding: 0 6px;
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-accent-soft);
+  color: var(--ss-accent-text);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: help;
+}
+
+.edited-pill-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ss-accent);
+  flex: none;
+}
+
+.edited-pill::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  z-index: 30;
+  width: max-content;
+  max-width: 176px;
+  padding: 5px 8px;
+  border-radius: var(--ss-radius-sm);
+  background: var(--chart-tooltip-bg);
+  color: var(--chart-tooltip-text);
+  border: 1px solid var(--chart-tooltip-border);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.35;
+  white-space: normal;
+  box-shadow: var(--ss-shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.edited-pill:hover::after,
+.edited-pill:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 .rail-meta-hint {
