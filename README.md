@@ -18,21 +18,28 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 ## Screenshots
 
-### Curve Studio — Retail Credit Loss (Interactive Graph Shaping + Live Overlays)
+### Adjustment Workbench & Locked Session Creation
+![Adjustment Workbench](docs/images/adjustment-workbench.png)
+*Users land on the **Adjustment Workbench** listing all WIP drafts and published commits across models with **Risk / Finance** persona badges, live delta summaries, and automatic **expired-snapshot detection (`Rebase →`)** when Iceberg snapshots are rotated or re-seeded.*
+
+![Start New Adjustment Session Modal](docs/images/new-session-modal.png)
+*Clicking **+ New adjustment** pins the **Model**, **Base Iceberg Snapshot**, and **Modeller Persona** (`Risk Modeller` vs. `Finance Modeller`, auto-defaulting from the model's `default_persona`) upfront—locking them for the session for auditability.*
+
+### Risk Modeller — Curve Studio (`retail_credit_9q`, Light `FinanceLook`)
 ![Curve Studio — Retail Credit Loss with Live Overlays](docs/images/curve-studio-retail.png)
-*Direct curve shaping (`Auto · PD ×1.25` across Q1–Q4) combined with a top-down pro-rata overlay (`+$25M` on Q4), driving live recursive NCO recalculation, stacked Apache ECharts trajectory + SR 11-7 waterfall, AG Grid matrix, and auto-captured diffs.*
+*Zero top filter bar: **Scenario** (scales to Fed + internal scenarios), **Adjust input**, **Track output**, and collapsible multi-select **Slices** live in the left sidebar with **`● Edited`** hover-tooltip indicators and 1-click collapsible **Focus Mode** for 14-inch laptops. Direct curve shaping (`Credit Card · PD ×1.25` with `Q1–Q2` locked via Hold chips) combines with a `+$25M` pro-rata `NCO Overlay`, live ECharts trajectory + SR 11-7 waterfall, and AG Grid **Rows / Sub Rows** (`FICO Band`) drill-down.*
+
+### Finance Modeller — P&L Statement & Inline Breakback (`ppnr_9q`, Dark `ConsoleLook`)
+![Finance Modeller — P&L Statement & Inline Breakback](docs/images/finance-pnl-statement.png)
+*Shown in the optional **Dark (`ConsoleLook`)** theme: **Finance** persona sessions open a schema-driven stacked **P&L & Balance Statement** (`REVENUE`, `EXPENSE`, bold `SUMMARY` `PPNR ($M)`, `BALANCE SHEET`) from a single multi-metric Arrow query. Double-clicking (or pressing `Enter` on) overlay-backed rows (`Non-Interest Expense ($M)` → `opex_overlay`) opens the inline **Breakback** bar (`-$25M` Q4 `Pro-rata`), with expandable `Business Line` **Sub Rows**, per-period & per-sub-row Hold/Lock toggles, and a collapsible **Driver curve** drawer for rate drivers (`Deposit Beta`, `Loan Yield`, `Fee Multiplier`).*
 
 ### Dynamic Multi-Model Schema — CRE Stress (`macro_scenario` Axis)
 ![Dynamic Multi-Model Schema — CRE Stress](docs/images/cre-dynamic-schema.png)
-*Switching to `cre_stress_9q` automatically replaces dimensions, curves, and scenario pills from `role="scenario_axis"` (here named `macro_scenario`, not `scenario`) and hides the `X-Axis (Time)` selector because CRE defines only one `time_axis`.*
+*Opening `cre_stress_9q` automatically renders `Macro Scenario` (from `role="scenario_axis"`), `Property Type` / `Metro Tier` / `LTV Bucket` collapsible slice accordions, `NOI Haircut` curve shaping, and `Expected Loss ($M)` attribution—with zero hardcoded column names.*
 
-### PPNR — Pre-Provision Net Revenue (Dark `ConsoleLook` + Polarity-Aware Earnings Model)
-![PPNR — Pre-Provision Net Revenue in Curve Studio](docs/images/ppnr-curve-studio.png)
-*Shown in the optional **Dark (`ConsoleLook`)** theme: `ppnr_9q` demonstrates the earnings half of CCAR (`PPNR = NII + Non-Interest Income − Non-Interest Expense`). Stressing `Deposit Beta ×1.25` (Q1–Q4) and adding a `+$40M` pro-rata `OpEx Overlay` (Q4) lowers PPNR (`-$686.75M → -$868.18M`, `-$181.43M`). Because `ppnr` carries `polarity="higher_is_better"`, negative deltas render **red** automatically across the hero figure, Output Impact chip, waterfall bars, and AG Grid.*
-
-### SR 11-7 Review & Publish Flow (Mutable Drafts & Immutable Commits)
-![SR 11-7 Review & Publish Flow](docs/images/review-publish-modal.png)
-*Modelers can save mutable work-in-progress drafts (`adj_drafts`) to PostgreSQL or publish immutable SR 11-7 commits (`adj_sets`) pinned to the exact Iceberg `snapshot_id` and `stack_hash`.*
+### Persona-Aware Review & Publish Flow (SR 11-7 & FP&A / ALCO Governance)
+![Persona-Aware Review & Publish Flow](docs/images/review-publish-modal.png)
+*The Review & Publish modal adapts governance fields by persona (**Risk**: SR 11-7 model limitation, materiality tier, sunset cycle; **Finance**: GL / FR Y-14A line, variance category, ALCO/CFO approver), persisting structured `governance_metadata` into WIP drafts (`adj_drafts`), immutable commits (`adj_sets`), and downloadable **SR 11-7 Auditor Packs (`.zip`)**.*
 
 ---
 
@@ -69,14 +76,17 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 ```
 
 ### Key Design Choices
+- **Adjustment Workbench → Locked Sessions:** Users launch sessions from a unified Workbench (`+ New adjustment`, resume WIP drafts, or rebase expired Iceberg snapshots onto the latest live snapshot). Model, Iceberg `snapshot_id`, and `persona` are locked to the session once opened.
+- **Persona-Driven Workspaces (`risk` vs. `finance`):** Models declare `default_persona` (`"risk"` or `"finance"`, overridable at session creation) and optional Arrow metadata (`statement_group`, `statement_order`, `overlay_input`). **Risk** sessions open Curve Studio first; **Finance** sessions open a stacked P&L Statement grid (`FinanceStatementGrid`) with inline top-down Breakback (`pro_rata` / `equal` / `weight_col`), per-period/sub-row Hold locks, and a collapsible Driver Curve drawer—on the exact same shared runtime and Arrow API.
 - **Corporate-network safe:** Uses standard HTTP polling (`GET /api/sessions/{id}/status`) and binary HTTP Arrow IPC streams—no WebSockets or SSE required.
 - **No model-side WASM:** Model teams keep their existing Python libraries and validated Docker images; the UI handles dynamic rendering strictly from Arrow field metadata.
-- **Six explicit PyArrow roles:** `scenario_axis`, `dimension`, `time_axis` (supports multiple time axes per model!), `input_metric`, `output_metric`, and `internal`.
+- **Six explicit PyArrow roles + economic guardrails:** `scenario_axis`, `dimension`, `time_axis` (supports multiple time axes per model!), `input_metric` (with `min_val`/`max_val` bounds), `output_metric` (with `polarity`, `statement_group`, `statement_order`, `overlay_input`), and `internal`.
+- **WCAG 2.1 AA accessible & 14-inch laptop ready:** Verified with `axe-core` (**0 violations** across Light & Dark themes, Risk & Finance sessions, and all modals), collapsible Left/Right sidebars (Focus Mode) tested at `1280×720` / `1366×768` / `1440×820` / `1512×860`, and engineering standards codified in [AGENTS.md](AGENTS.md).
 - **Three distinct sample models prove zero hardcoding:**
-  - `retail_credit_9q` (`scenario` as `scenario_axis`, **`quarter` + `projection_year`** as multiple `time_axes`, `product`, `fico_band`, `vintage`, `region`) — 9-quarter recursive PD/LGD/Prepay → balance runoff → NCO → 4Q forward ACL → Provision.
-  - `cre_stress_9q` (`macro_scenario` as `scenario_axis`, `quarter` as single `time_axis`, `property_type`, `metro_tier`, `ltv_bucket`) — CRE stress model with NOI haircut → effective LGD → Expected Loss & RWA impact.
-  - `ppnr_9q` (`scenario` as `scenario_axis`, `quarter` + `projection_year` as multiple `time_axes`, `business_line`, `legal_entity`, `product_line`) — PPNR earnings model (`NII + Fees − OpEx`) with polarity-aware delta coloring (`higher_is_better` vs. `higher_is_worse`).
-- **Shared PostgreSQL:** Hosts both runtime tables (`adj_sessions`, `adj_drafts`, `adj_sets`, `adj_audit_events`) and the PyIceberg `SqlCatalog` (`iceberg_tables`, `iceberg_namespace_properties`).
+  - `retail_credit_9q` (`default_persona="risk"`, `scenario` as `scenario_axis`, **`quarter` + `projection_year`** as multiple `time_axes`, `product`, `fico_band`, `vintage`, `region`) — 9-quarter recursive PD/LGD/Prepay → balance runoff → NCO → 4Q forward ACL → Provision.
+  - `cre_stress_9q` (`default_persona="risk"`, `macro_scenario` as `scenario_axis`, `quarter` as single `time_axis`, `property_type`, `metro_tier`, `ltv_bucket`) — CRE stress model with NOI haircut → effective LGD → Expected Loss & RWA impact.
+  - `ppnr_9q` (`default_persona="finance"`, `scenario` as `scenario_axis`, `quarter` + `projection_year` as multiple `time_axes`, `business_line`, `legal_entity`, `product_line`) — PPNR earnings model (`NII + Fees − OpEx`) with P&L statement groups, `opex_overlay` breakback mapping, and polarity-aware delta coloring (`higher_is_better` vs. `higher_is_worse`).
+- **Shared PostgreSQL:** Hosts both runtime tables (`adj_sessions`, `adj_drafts`, `adj_sets`, `adj_audit_events` with idempotent column auto-migration) and the PyIceberg `SqlCatalog` (`iceberg_tables`, `iceberg_namespace_properties`).
 
 ---
 
@@ -93,7 +103,8 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
 | `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
 | `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
-| `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** designed with the **`stageshow`** skill (`FinanceLook` light default + `ConsoleLook` dark toggle, 3-column sidebar app anatomy, unified `CurveStudioStageshow.tsx` + `REHEARSAL.md` wired into both **Watch walkthrough** modal and `/?demo=stageshow`, SVG curve handles, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History). |
+| `apps/adjustments-ui/` | React + TypeScript + Vite UI designed with **`stageshow`** (`FinanceLook` light default + `ConsoleLook` dark toggle, WCAG 2.1 AA compliant, 14-inch laptop optimized): `AdjustmentWorkbench`, `SessionSidebar` (locked context, Scenario picker + `● Edited` tooltip pills, collapsible multi-select `Slices`), `CurveEditor` (SVG handles, Hold locks, Excel vector paste), `FinanceStatementGrid` (stacked P&L Statement + inline top-down Breakback + `Sub Rows`), `ForecastGrid` (`Rows` / `Sub Rows` / CSV export), `ChartsPanel` (Apache ECharts Trajectory + SR 11-7 Waterfall + side-by-side Compare), `RulesSidebar`, and `AccessibleModal`. |
+| `AGENTS.md` | Engineering, Pixi zero-OS-dependency, `ty`, WCAG 2.1 AA accessibility, and 14-inch responsive layout guidelines for contributors and coding agents. |
 | `.agents/skills/stageshow/`, `skills-lock.json` | Installed [`benjitaylor/skills` (`stageshow`)](https://github.com/benjitaylor/skills) agent skill used to design the UI and animated walkthrough. |
 | `docs/architecture.md`, `docs/landscape-comparison.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, commercial & open-source comparison + roadmap, glossary, animated walkthrough (`curve-studio-demo.{gif,mp4}`), screenshots, and Phase 2 OpenShift blueprint. |
 
@@ -163,19 +174,21 @@ You can also persist custom defaults (`STORAGE_MODE`, `PGPORT`, `DATABASE_URL`, 
 | Method | Endpoint | Response Format | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/health` | `application/json` | Runtime health, active `storage_mode`, DB dialect, and Iceberg warehouse URI. |
-| `GET` | `/api/models` | `application/json` | Registered models with metadata and available Iceberg `snapshot_id`s (data-bearing snapshots only, serialized as strings). |
-| `POST` | `/api/sessions` | `application/json` | Opens or attaches to a warm worker for `(model_id, snapshot_id)`. |
-| `GET` | `/api/sessions/{id}/status` | `application/json` | Polling endpoint returning `STARTING`, `LOADING_DATA`, `READY`, or `FAILED` + row count. |
-| `GET` | `/api/sessions/{id}/schema` | `application/json` | Dynamic `SchemaManifest` (`scenario_axis`, `dimensions`, `time_axes`, `input_metrics`, `output_metrics`) + distinct `dimension_values` from DuckDB. |
+| `GET` | `/api/models` | `application/json` | Registered models with metadata (`default_persona`, version) and available Iceberg `snapshot_id`s (data-bearing snapshots only, serialized as strings). |
+| `POST` | `/api/sessions` | `application/json` | Opens or attaches to a warm worker for `(model_id, snapshot_id)` and persists locked `persona` (`"risk"` or `"finance"`). |
+| `GET` | `/api/sessions/{id}/status` | `application/json` | Polling endpoint returning `STARTING`, `LOADING_DATA`, `READY`, or `FAILED`, `persona`, and row count. |
+| `GET` | `/api/sessions/{id}/schema` | `application/json` | Dynamic `SchemaManifest` (`scenario_axis`, `dimensions`, `time_axes`, `input_metrics`, `output_metrics` including `min_val`/`max_val`, `statement_group`, `statement_order`, `overlay_input`) + distinct `dimension_values` from DuckDB. |
 | `POST` | `/api/sessions/{id}/evaluate` | `application/json` | Applies an ordered `rules` list through the model entrypoint, caches output Arrow table by `stack_hash`, and returns latency & cache-hit info. |
-| `POST` | `/api/sessions/{id}/query` | `application/vnd.apache.arrow.stream` | Runs a validated DuckDB pivot/aggregation (`group_by`, `filters`, `metrics`) across base and adjusted Arrow tables and streams `<m>_base`, `<m>_adj`, `<m>_delta`, `<m>_delta_pct`. |
+| `POST` | `/api/sessions/{id}/query` | `application/vnd.apache.arrow.stream` | Runs a validated DuckDB pivot/aggregation (`group_by`, `filters`, `metrics`—supports single or multi-metric P&L queries) across base and adjusted Arrow tables and streams `<m>_base`, `<m>_adj`, `<m>_delta`, `<m>_delta_pct`. |
 | `POST` | `/api/sessions/{id}/attribution` | `application/json` | Computes the ordered SR 11-7 attribution waterfall (`Base Forecast` → layer deltas → `Final Adjusted`). |
-| `POST` | `/api/sessions/{id}/drafts` | `application/json` | Creates or updates a mutable WIP draft (`adj_drafts`) so experiments can be resumed later. |
-| `GET` | `/api/models/{model_id}/drafts` | `application/json` | Lists saved WIP drafts for a model. |
+| `POST` | `/api/sessions/{id}/drafts` | `application/json` | Creates or updates a mutable WIP draft (`adj_drafts`) with `persona` and `governance_metadata`. |
+| `GET` | `/api/drafts` | `application/json` | Lists recent WIP drafts across all models for the Adjustment Workbench. |
+| `GET` | `/api/models/{model_id}/drafts` | `application/json` | Lists saved WIP drafts for a specific model. |
 | `DELETE` | `/api/drafts/{draft_id}` | `application/json` | Deletes a WIP draft. |
-| `POST` | `/api/sessions/{id}/commit` | `application/json` | Publishes an immutable `AdjustmentSetRecord` + `AuditEventRecord` pinned to Iceberg `snapshot_id` and `stack_hash`. |
-| `POST` | `/api/sessions/{id}/export-pack` | `application/zip` | Downloads an SR 11-7 Auditor Pack (`audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`) pinned to `snapshot_id` and `stack_hash`. |
-| `GET` | `/api/models/{model_id}/commits` | `application/json` | Lists published SR 11-7 commits for a model (latest 50). |
+| `POST` | `/api/sessions/{id}/commit` | `application/json` | Publishes an immutable `AdjustmentSetRecord` + `AuditEventRecord` with `persona` and `governance_metadata` pinned to Iceberg `snapshot_id` and `stack_hash`. |
+| `GET` | `/api/commits` | `application/json` | Lists recent published commits across all models for the Adjustment Workbench. |
+| `POST` | `/api/sessions/{id}/export-pack` | `application/zip` | Downloads an SR 11-7 / ALCO Auditor Pack (`audit_manifest.json` including `persona` & `governance_metadata`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`). |
+| `GET` | `/api/models/{model_id}/commits` | `application/json` | Lists published commits for a specific model (latest 50). |
 
 ---
 
@@ -243,7 +256,9 @@ What the test suite verifies:
 - SR 11-7 Auditor Pack `.zip` export (`audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`)
 - Attribution waterfall reconciliation (`base + sum(deltas) == final`)
 - Mutable Draft lifecycle (`create → update → list → delete`) and immutable SR 11-7 commit persistence
+- Workbench global drafts/commits listing (`GET /api/drafts`, `GET /api/commits`) and persona/governance persistence (`persona`, `statement_group`, `statement_order`, `overlay_input`, `governance_metadata`)
 - Strict column validation (rejecting unknown columns with HTTP `400`)
+- WCAG 2.1 AA automated accessibility audit (`axe-core`, 0 violations across Light & Dark themes, Risk & Finance sessions, and modals) and 14-inch laptop viewport verification (`1280×720`, `1440×820`)
 
 ---
 

@@ -19,8 +19,14 @@ Every `AdjustmentModel.describe()` returns a `pyarrow.Schema` whose fields carry
 | `editable` | `"true"` · `"false"` | Controls whether `AdjustmentRule`s (and Curve Studio handles) may target the column. |
 | `unit` | `usd` · `pct` · `bps` · `count` · `ratio` | Formatting rule in AG Grid cells and Apache ECharts tooltips/axes. |
 | `agg` | `sum` · `weighted_avg` | Aggregation formula emitted by DuckDB during dynamic roll-ups. |
-| `weight_col` | Column name | Weighting column used when `agg == "weighted_avg"` (`SUM(metric * weight_col) / NULLIF(SUM(weight_col), 0)`) and fallback weight for `pro_rata` allocation. |
-| `hierarchy` | Dotted path (e.g. `portfolio.product`) | Optional hierarchy hint for future drill-down navigation. |
+| `weight_col` | Column name | Weighting column used when `agg == "weighted_avg"` (`SUM(metric * weight_col) / NULLIF(SUM(weight_col), 0)`) and fallback weight for `pro_rata` / `weight_col` allocation. |
+| `min_val` / `max_val` | Float | Economic guardrails enforced automatically in `apply_rules_to_dataframe()`, Curve Studio drag/paste clamping, and Precision Form warnings. |
+| `statement_group` | String (e.g. `"Revenue"`, `"Expense"`, `"Summary"`) | Groups output metrics into stacked P&L / financial statement sections in `FinanceStatementGrid` (rows in `"Summary"` render bold with highlight tint). |
+| `statement_order` | Integer | Explicit row ordering for output metrics inside the Finance P&L Statement view. |
+| `overlay_input` | Editable `input_metric` name | Links a computed P&L output line (e.g. `non_interest_expense`) to its additive dollar overlay input (`opex_overlay`), enabling inline top-down Breakback edits directly in the statement grid. |
+| `hierarchy` | Dotted path (e.g. `portfolio.product`) | Optional hierarchy hint for drill-down / `Sub Rows` navigation. |
+
+In addition, each `AdjustmentModel` subclass may set `default_persona: Literal["risk", "finance"] = "risk"` (`"finance"` on `ppnr_9q`, `"risk"` on `retail_credit_9q` and `cre_stress_9q`) to auto-select the default modeller persona when starting a new session from the Adjustment Workbench.
 
 `extract_schema_manifest()` (`packages/adjust-sdk/adjust_sdk/schema.py`) decodes PyArrow's `bytes` metadata safely into a typed Pydantic `SchemaManifest`, returned alongside distinct `dimension_values` by `GET /api/sessions/{id}/schema`.
 
@@ -30,8 +36,8 @@ Every column in a model's Arrow output table carries **exactly one `role`**:
 
 | Role | Typical Arrow Type | Purpose & Runtime Behavior | UI Rendering | Examples (`retail_credit_9q` / `cre_stress_9q`) |
 | :--- | :--- | :--- | :--- | :--- |
-| `scenario_axis` | `pa.string()` | Mutually exclusive scenario axis (values must never be summed together). Distinct values extracted dynamically via DuckDB `SELECT DISTINCT`. | Renders as single-select pills regardless of column name, and auto-scopes new adjustment rules. | `scenario` / `macro_scenario` |
-| `dimension` | `pa.string()` | Categorical slicing & grouping axis. Distinct values are extracted dynamically via DuckDB `SELECT DISTINCT` from the pinned Iceberg snapshot. | Populates filter dropdowns (`All` + values), `Group Rows By` selector, and rule slice selectors. | `product`, `fico_band`, `vintage`, `region` / `property_type`, `metro_tier`, `ltv_bucket` |
+| `scenario_axis` | `pa.string()` | Mutually exclusive scenario axis (values must never be summed together). Distinct values extracted dynamically via DuckDB `SELECT DISTINCT`. | Renders as a schema-driven **Scenario** picker in `SessionSidebar` (scales to unlimited Fed supervisory + internal/BHC scenarios, with an **`● Edited`** hover-tooltip indicator when layers target that scenario). | `scenario` / `macro_scenario` |
+| `dimension` | `pa.string()` | Categorical slicing & grouping axis. Distinct values are extracted dynamically via DuckDB `SELECT DISTINCT` from the pinned Iceberg snapshot. | Populates collapsible multi-select **Slices** accordions in `SessionSidebar`, **Rows** / **Sub Rows** selectors in AG Grid, and Precision Form slice selectors. | `product`, `fico_band`, `vintage`, `region` / `property_type`, `metro_tier`, `ltv_bucket` |
 | `time_axis` | `pa.int32()` or `pa.string()` | Ordered forecast period axis. **Multiple `time_axis` columns are supported per model** (`manifest.time_axes`); set `primary=True` on the default. | Drives the **bottom (X) axis** on Curve Studio, Output Trajectory, matrix columns (`Q1`–`Q9` or `Y1`–`Y3`), and shows an `X-Axis (Time)` switcher when >1 exist. | `quarter` (primary) + `projection_year` (`Y1`–`Y3`) / `quarter` |
 | `input_metric` | `pa.float64()` | Model assumption or overlay that feeds downstream equations. When `editable=True`, `apply_rules_to_dataframe()` allows rules to target it. | Populates **Input Curve** selector in Curve Studio and Editable Metric dropdown in Precision Form. Rolled up using `agg` (`weighted_avg` for rates, `sum` for `$` overlays). | `pd`, `lgd`, `prepay_rate`, `nco_overlay` / `pd`, `lgd`, `noi_haircut`, `loss_overlay` |
 | `output_metric` | `pa.float64()` | Computed forecast metric produced by `evaluate()`. Never directly mutated by rules—only changes when upstream `input_metric` values change. | Populates KPI cards, Output Trajectory chart, SR 11-7 attribution waterfall, and read-only matrix rows. Defaults to `model.primary_metric`. | `start_balance`, `default_balance`, `prepay_balance`, `end_balance`, `nco`, `acl`, `provision` / `ead`, `default_ead`, `expected_loss`, `rwa_impact` |
@@ -87,11 +93,27 @@ On every state change, the UI runs three parallel DuckDB roll-ups over the cache
 
 ---
 
-## 3. Curve Studio UX & Graph-to-Cube Design
+## 3. Adjustment Workbench, Persona-Driven Sessions & Curve Studio UX
+
+![Adjustment Workbench](images/adjustment-workbench.png)
+
+### Two-Stage Session Lifecycle (Workbench → Locked Session)
+1. **Adjustment Workbench (`AdjustmentWorkbench.tsx`):** Lists all WIP drafts (`GET /api/drafts`) and published commits (`GET /api/commits`) across registered models, with `Risk` / `Finance` persona badges, search/model filters, and automatic **expired-snapshot detection** (`Rebase →` transparently rebases saved adjustment layers onto the model's latest live Iceberg snapshot if an older snapshot was expired or re-seeded).
+2. **Locked Session Context (`SessionSidebar.tsx`):** Model, Iceberg `snapshot_id`, and `persona` are chosen once in **`+ New adjustment`** and remain read-only inside the session (`Locked · Risk` / `Locked · Finance`). All model-driven controls (**Scenario** picker, **Adjust input** picker, **Track output** picker, collapsible multi-select **Slices** accordions, and **Axes & matrix**) live inside the collapsible left sidebar—eliminating the top filter bar for 14-inch laptop (`1280×720`) ergonomics.
+
+### Risk Modeller vs. Finance Modeller Personas
+Both personas execute on the **exact same FastAPI runtime, DuckDB pivot engine, `adjust_sdk`, and Apache Arrow IPC stream**—differing purely in workspace layout and governance fields driven by `persona` and Arrow metadata:
+
+| Aspect | Risk Modeller (`persona="risk"`) | Finance Modeller (`persona="finance"`) |
+| :--- | :--- | :--- |
+| **Default models** | `retail_credit_9q`, `cre_stress_9q` | `ppnr_9q` (any model can be opened in either persona) |
+| **Primary surface** | **Curve Studio** (SVG handle shaping, Hold locks, Excel vector paste) + Output Impact + AG Grid Cohort Matrix (`Rows` / `Sub Rows`) | **P&L & Balance Statement** (`FinanceStatementGrid`: multi-metric stacked grid grouped by `statement_group` / `statement_order` with expandable `Sub Rows`, per-period & per-sub-row Hold locks, and inline top-down **Breakback** on `overlay_input` rows) |
+| **Rate / assumption curves** | Always primary top-left pane | Collapsible **Driver curve** drawer below the statement (`Deposit Beta`, `Loan Yield`, `Fee Multiplier`) |
+| **Publish governance (`governance_metadata`)** | SR 11-7 limitation, materiality tier, sunset review cycle | GL / FR Y-14A line, variance category, ALCO / CFO approver |
 
 ![Curve Studio — Animated Stageshow Walkthrough](images/curve-studio-demo.gif)
 
-*Animated Stageshow walkthrough ([MP4](images/curve-studio-demo.mp4)) — also runnable interactively via **Watch walkthrough** in the top bar or standalone at `/?demo=stageshow` (`&theme=dark` for dark mode, `&capture=1` for bare stage capture). Re-film anytime with `pixi run film-demo` (`scripts/film_demo.mjs`); see [`apps/adjustments-ui/src/components/REHEARSAL.md`](../apps/adjustments-ui/src/components/REHEARSAL.md) for gate results.*
+*Animated Stageshow walkthrough ([MP4](images/curve-studio-demo.mp4)) — also runnable interactively via **Watch walkthrough** or standalone at `/?demo=stageshow` (`&theme=dark` for dark mode, `&capture=1` for bare stage capture). Re-film anytime with `pixi run film-demo` (`scripts/film_demo.mjs`); see [`apps/adjustments-ui/src/components/REHEARSAL.md`](../apps/adjustments-ui/src/components/REHEARSAL.md) for gate results.*
 
 ![Curve Studio Architecture in Action](images/curve-studio-retail.png)
 
@@ -105,11 +127,11 @@ Curve Studio (`apps/adjustments-ui`) provides an interactive, graph-first worksp
 | **SR 11-7 Attribution Waterfall** *(bottom right)* | Active `output_metric` | Cumulative bridge: `Base` → each captured adjustment rule → `Final Adjusted`. | Mute/unmute layers to inspect isolated impact before publishing. |
 | **Inline Editable Matrix** *(bottom)* | Active `input_metric` + key `output_metric` | Tabular `Q1`–`Q9` view of Base, Editable Adjusted (supports direct numbers and expressions like `*1.2` / `+0.5`), and recalculated Output/Delta rows. | Keyboard-first parity synced live with the graph handles. |
 
-### Credit Loss vs. PPNR (`ppnr_9q`)
+### Credit Loss vs. PPNR (`ppnr_9q` — Finance Persona Statement View)
 
-In CCAR, Credit Loss (`retail_credit_9q`, `cre_stress_9q`) and PPNR (`ppnr_9q`) form the two halves of Pre-Tax Net Income (`PPNR − Provision`). PPNR natively lives at business-line/GL cohort granularity (`business_line × legal_entity × product_line × quarter`) and tags revenue metrics (`nii`, `non_interest_income`, `ppnr`) with `polarity="higher_is_better"` while keeping expenses and deposit beta as `higher_is_worse`:
+In CCAR, Credit Loss (`retail_credit_9q`, `cre_stress_9q`) and PPNR (`ppnr_9q`) form the two halves of Pre-Tax Net Income (`PPNR − Provision`). PPNR natively lives at business-line/GL cohort granularity (`business_line × legal_entity × product_line × quarter`), tags revenue metrics (`nii`, `non_interest_income`, `ppnr`) with `polarity="higher_is_better"`, declares P&L `statement_group` / `statement_order` metadata, and links `non_interest_expense` to `overlay_input="opex_overlay"` for inline top-down Breakback:
 
-![PPNR — Pre-Provision Net Revenue in Curve Studio](images/ppnr-curve-studio.png)
+![Finance Modeller — P&L Statement & Inline Breakback](images/finance-pnl-statement.png)
 
 ### Bottom (X) Axis
 The horizontal axis on Curve Studio, the Output Trajectory chart, and the inline matrix is **always** driven dynamically by the column tagged `role="time_axis"` (e.g., `quarter` → `Q1`–`Q9`, or `month` → `M1`–`M36` if a monthly model is loaded).
