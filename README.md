@@ -86,6 +86,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | :--- | :--- |
 | `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
 | `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
+| `scripts/dev.py` | Unified CLI launcher powering `pixi run setup`, `dev`, `seed`, `api`, `ui`, and `check` with customizable flags (`--mode`, `--api-port`, `--ui-port`, `--pg-port`, `--delay-ms`, etc.). |
 | `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
 | `scripts/film_demo.mjs` | Reproducible Playwright + `ffmpeg` filming script (`pixi run film-demo`) capturing the standalone Stageshow walkthrough into `docs/images/curve-studio-demo.{gif,mp4}`. |
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
@@ -97,53 +98,53 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 ---
 
-## Quickstart (All via Pixi)
+## Quickstart (2 Commands via Pixi)
 
-### 1. Install environment & UI dependencies
+Requires [Pixi](https://pixi.sh/) (manages Python, PostgreSQL, Node.js, `ffmpeg`, and `ty` automatically—no Docker required).
+
 ```bash
-pixi install
-pixi run ui-install
+git clone https://github.com/sumanth-manchala/adjustments-runtime.git
+cd adjustments-runtime
+
+pixi run setup   # installs UI deps, initializes local PostgreSQL (port 54320), seeds Iceberg
+pixi run dev     # starts PostgreSQL + FastAPI (:8000) + Curve Studio UI (:5173)
 ```
 
-### 2. Choose a storage mode
+Open `http://localhost:5173` (or `http://localhost:5173/?demo=stageshow` for the walkthrough). Press `Ctrl+C` to stop both servers cleanly.
 
-#### Mode A — Pixi Local PostgreSQL (zero Docker, port `54320`)
+---
+
+### Customizing Ports, Storage & Running Custom Commands
+
+Every task forwards extra CLI flags straight to [`scripts/dev.py`](scripts/dev.py) (run `pixi run dev --help`, `pixi run setup --help`, or `pixi run check --help` to see all options).
+
+| What you want to do | Command |
+| :--- | :--- |
+| **Use custom ports** | `pixi run dev --api-port 8010 --ui-port 5174` |
+| **Zero-daemon SQLite mode** (no Postgres) | `pixi run setup --mode local` then `pixi run dev --mode local` |
+| **Custom local Postgres port** | `pixi run setup --pg-port 54330` then `pixi run dev --pg-port 54330` |
+| **Docker Compose (Postgres + RustFS S3)** | `cp .env.example .env && pixi run setup --mode postgres_rustfs --docker && pixi run dev --mode postgres_rustfs` |
+| **Run API & UI in separate terminals** | `pixi run api --port 8010` and `pixi run ui --port 5174 --api-port 8010` |
+| **Simulate slow OCP pod startup** | `pixi run dev --delay-ms 1500` |
+| **Re-seed fresh Iceberg snapshots** | `pixi run seed-reset` (add `--mode local` or `--pg-port 54330` if needed) |
+| **Run all checks in one command** | `pixi run check` *(add `--pg` to include PostgreSQL tests)* |
+
+*(In Docker Compose mode, RustFS S3 API runs on `http://localhost:9000` and console on `http://localhost:9001` with `rustfsadmin` / `rustfsadmin`.)*
+
+#### Running ad-hoc / custom commands inside Pixi
+You can run **any** custom command inside the isolated environment without global installs or manual activation:
+
 ```bash
-pixi run pg-init
-pixi run pg-start
+pixi run pytest services/adjustments-runtime/tests -k ppnr -vv   # run one test
+pixi run ty check packages/adjust-sdk                            # typecheck one package
+pixi run film-demo --fps 20 --url "http://localhost:5174/?demo=stageshow&capture=1&theme=dark"
+pixi run python -c "import pyarrow, duckdb, pyiceberg; print('OK')"
 
-STORAGE_MODE=postgres_local \
-  DATABASE_URL=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
-  ICEBERG_CATALOG_URI=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
-  pixi run seed-reset
-
-# Terminal 1 — FastAPI runtime (http://127.0.0.1:8000)
-STORAGE_MODE=postgres_local \
-  DATABASE_URL=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
-  ICEBERG_CATALOG_URI=postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform \
-  pixi run api
-
-# Terminal 2 — React UI (http://localhost:5173)
-pixi run ui
+# Or drop into an interactive shell with Python, Node, psql, ffmpeg, and ty on PATH:
+pixi shell
 ```
-*(If port `8000` is occupied, start uvicorn on another port e.g. `8010` and pass `API_PROXY_TARGET=http://127.0.0.1:8010 pixi run ui`.)*
 
-#### Mode B — Docker Compose (PostgreSQL 16 + RustFS S3)
-```bash
-cp .env.example .env
-docker compose up -d
-pixi run seed-reset
-pixi run api   # Terminal 1 (http://127.0.0.1:8000)
-pixi run ui    # Terminal 2 (http://localhost:5173)
-```
-RustFS S3 API runs on `http://localhost:9000` and console on `http://localhost:9001` (`rustfsadmin` / `rustfsadmin`).
-
-#### Mode C — Zero-daemon SQLite (`STORAGE_MODE=local`)
-```bash
-STORAGE_MODE=local pixi run seed-reset
-STORAGE_MODE=local pixi run api   # Terminal 1
-pixi run ui                       # Terminal 2
-```
+You can also persist custom defaults (`STORAGE_MODE`, `PGPORT`, `DATABASE_URL`, `ICEBERG_CATALOG_URI`, `S3_*`, `SIMULATED_STARTUP_DELAY_MS`) in a local `.env` file copied from [`.env.example`](.env.example). Explicit CLI flags and environment variables override `.env`.
 
 ---
 
@@ -209,7 +210,14 @@ class MyRiskModel(AdjustmentModel):
 ## Testing & Verification
 
 ```bash
-pixi run typecheck  # Python static type checking with ty across SDK, examples, and runtime
+pixi run check      # Runs ty check + SQLite pytest + UI build
+pixi run check --pg # Same, plus PostgreSQL SqlCatalog integration tests
+```
+
+Individual tasks remain available when you want to run a single step:
+
+```bash
+pixi run typecheck  # Python static type checking with ty across SDK, examples, runtime, and scripts
 pixi run test       # Integration tests against SQLite + local Iceberg warehouse
 pixi run test-pg    # Integration tests against Pixi local PostgreSQL SqlCatalog (port 54320)
 pixi run ui-build   # TypeScript type-check + Vite production build

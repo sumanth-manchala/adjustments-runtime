@@ -35,17 +35,20 @@ adjust-sdk = { path = "./packages/adjust-sdk", editable = true }
 PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/services/adjustments-runtime"
 
 [tasks]
+setup = "python scripts/dev.py setup"
+dev = "python scripts/dev.py start"
+check = "python scripts/dev.py check"
 pg-init = "bash scripts/pg_local.sh init"
 pg-start = "bash scripts/pg_local.sh start"
 pg-stop = "bash scripts/pg_local.sh stop"
 pg-status = "bash scripts/pg_local.sh status"
-seed = "python -m examples.seed_iceberg"
-seed-reset = "python -m examples.seed_iceberg --reset"
-api = "uvicorn app.main:app --app-dir services/adjustments-runtime --reload --host 127.0.0.1 --port 8000"
+seed = "python scripts/dev.py seed"
+seed-reset = "python scripts/dev.py seed --reset"
+api = "python scripts/dev.py start --api-only"
 ui-install = "npm --prefix apps/adjustments-ui install"
-ui = "npm --prefix apps/adjustments-ui run dev"
+ui = "python scripts/dev.py start --ui-only"
 ui-build = "npm --prefix apps/adjustments-ui run build"
 film-demo = "node scripts/film_demo.mjs"
-typecheck = "ty check packages/adjust-sdk examples services/adjustments-runtime"
+typecheck = "ty check packages/adjust-sdk examples services/adjustments-runtime scripts"
 test = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "local" } }
-test-pg = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "postgres_local", DATABASE_URL = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform", ICEBERG_CATALOG_URI = "postgresql+psycopg2://ccar:ccar_pass@127.0.0.1:54320/ccar_platform" } }
+test-pg = { cmd = "pytest services/adjustments-runtime/tests -v", env = { STORAGE_MODE = "postgres_local" } }

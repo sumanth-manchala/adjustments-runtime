@@ -4,6 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -14,13 +15,21 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     # Storage modes:
-    #   postgres_rustfs -> PostgreSQL (metadata + SqlCatalog) + RustFS S3
-    #   postgres_local  -> Local Pixi PostgreSQL 16 (metadata + SqlCatalog) + local disk warehouse
+    #   postgres_local  -> Local Pixi PostgreSQL (metadata + SqlCatalog) + local disk warehouse (default)
     #   local           -> SQLite (metadata + SqlCatalog) + local disk warehouse (zero daemon)
-    storage_mode: Literal["postgres_rustfs", "postgres_local", "local"] = "postgres_rustfs"
+    #   postgres_rustfs -> PostgreSQL (metadata + SqlCatalog) + RustFS S3 (Docker Compose)
+    storage_mode: Literal["postgres_rustfs", "postgres_local", "local"] = "postgres_local"
 
-    database_url: str = "postgresql+psycopg2://ccar:ccar_pass@localhost:5432/ccar_platform"
-    iceberg_catalog_uri: str = "postgresql+psycopg2://ccar:ccar_pass@localhost:5432/ccar_platform"
+    pg_host: str = Field(default="127.0.0.1", validation_alias=AliasChoices("pg_host", "PGHOST"))
+    pg_port: int = Field(default=54320, validation_alias=AliasChoices("pg_port", "PGPORT"))
+    pg_user: str = Field(default="ccar", validation_alias=AliasChoices("pg_user", "CCAR_PG_USER"))
+    pg_password: str = Field(
+        default="ccar_pass", validation_alias=AliasChoices("pg_password", "CCAR_PG_PASSWORD")
+    )
+    pg_db: str = Field(default="ccar_platform", validation_alias=AliasChoices("pg_db", "CCAR_PG_DB"))
+
+    database_url: str | None = None
+    iceberg_catalog_uri: str | None = None
     iceberg_warehouse: str = "s3://ccar-warehouse/"
     iceberg_namespace: str = "ccar"
 
@@ -43,16 +52,29 @@ class Settings(BaseSettings):
         return path
 
     @property
+    def _default_pg_url(self) -> str:
+        if self.storage_mode == "postgres_local":
+            return (
+                f"postgresql+psycopg2://{self.pg_user}:{self.pg_password}"
+                f"@{self.pg_host}:{self.pg_port}/{self.pg_db}"
+            )
+        return "postgresql+psycopg2://ccar:ccar_pass@localhost:5432/ccar_platform"
+
+    @property
     def resolved_database_url(self) -> str:
+        if self.database_url:
+            return self.database_url
         if self.storage_mode == "local":
             return f"sqlite:///{self.local_dir_path / 'platform.db'}"
-        return self.database_url
+        return self._default_pg_url
 
     @property
     def resolved_iceberg_catalog_uri(self) -> str:
+        if self.iceberg_catalog_uri:
+            return self.iceberg_catalog_uri
         if self.storage_mode == "local":
             return f"sqlite:///{self.local_dir_path / 'iceberg_catalog.db'}"
-        return self.iceberg_catalog_uri
+        return self._default_pg_url
 
     @property
     def resolved_iceberg_warehouse(self) -> str:
