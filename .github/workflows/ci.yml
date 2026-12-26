@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    name: Setup & Check (Zero OS Packages)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Pixi environment
+        uses: prefix-dev/setup-pixi@v0.9.4
+        with:
+          cache: true
+
+      - name: Run 1-command setup (UI deps + local Postgres + Iceberg seed)
+        run: pixi run setup
+
+      - name: Run ty typecheck, SQLite + PostgreSQL tests, and UI build
+        run: pixi run check --pg
+
+      - name: Stop local PostgreSQL
+        if: always()
+        run: pixi run pg-stop

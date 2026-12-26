@@ -2,6 +2,10 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "$(id -u)" -eq 0 ]; then
+  echo "PostgreSQL refuses to run as root (UID 0). Use --mode local (SQLite) instead." >&2
+  exit 1
+fi
 PGDATA="${PROJECT_ROOT}/.local_data/pgdata"
 PGRUN="${PGRUN:-/tmp/ccar-pgrun-$(id -u)}"
 PGLOG="${PROJECT_ROOT}/.local_data/postgres.log"

@@ -86,8 +86,9 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | :--- | :--- |
 | `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
 | `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
-| `scripts/dev.py` | Unified CLI launcher powering `pixi run setup`, `dev`, `seed`, `api`, `ui`, and `check` with customizable flags (`--mode`, `--api-port`, `--ui-port`, `--pg-port`, `--delay-ms`, etc.). |
-| `scripts/pg_local.sh` | User-space local PostgreSQL cluster helper (`init` / `start` / `stop` / `status`, default port `54320`, Unix socket under `/tmp/ccar-pgrun-<uid>`). |
+| `scripts/dev.py`, `scripts/pg_local.py` | Pure-Python CLI launcher (`pixi run setup`, `dev`, `seed`, `api`, `ui`, `check`) and local PostgreSQL helper using only Pixi-installed binaries (no `bash`, `apt`, or Homebrew required). |
+| `scripts/pg_local.sh` | Legacy bash wrapper around local PostgreSQL (superseded by `scripts/pg_local.py`, retained for convenience). |
+| `.github/workflows/ci.yml` | Clean `ubuntu-latest` CI workflow verifying `pixi run setup` and `pixi run check --pg` with zero `apt-get` / OS package installs. |
 | `scripts/film_demo.mjs` | Reproducible Playwright + `ffmpeg` filming script (`pixi run film-demo`) capturing the standalone Stageshow walkthrough into `docs/images/curve-studio-demo.{gif,mp4}`. |
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
 | `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
@@ -100,15 +101,24 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 ## Quickstart (2 Commands via Pixi)
 
-Requires [Pixi](https://pixi.sh/) (manages Python, PostgreSQL, Node.js, `ffmpeg`, and `ty` automatically—no Docker required).
+Only `git` and [Pixi](https://pixi.sh/) are needed—Python, PostgreSQL, Node.js, `ffmpeg`, `ty`, and all native libraries are installed prebuilt from `conda-forge` inside `.pixi/`.
 
 ```bash
+# 0. Install Pixi (skip if already installed)
+curl -fsSL https://pixi.sh/install.sh | sh
+
+# 1. Clone and set up
 git clone https://github.com/sumanth-manchala/adjustments-runtime.git
 cd adjustments-runtime
 
 pixi run setup   # installs UI deps, initializes local PostgreSQL (port 54320), seeds Iceberg
 pixi run dev     # starts PostgreSQL + FastAPI (:8000) + Curve Studio UI (:5173)
 ```
+
+> **Zero OS Dependencies (Cloud Agents & Clean Containers):** No `apt-get`, Homebrew, `gcc`, `libpq-dev`, `bash`, or Docker is required. Every helper script (`scripts/dev.py`, `scripts/pg_local.py`) uses only Python stdlib + Pixi binaries, verified on clean `ubuntu-latest` runners via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+>
+> - **Running as `root` in a container?** PostgreSQL refuses to run as UID 0, so `pixi run setup` and `pixi run dev` automatically fall back to `--mode local` (zero-daemon SQLite + local disk Iceberg).
+> - **Optional extras only when used:** Docker is only needed for `--mode postgres_rustfs --docker` (RustFS S3); Chromium is only needed if you re-film the demo (`pixi run npx --prefix apps/adjustments-ui playwright-core install chromium`, or set `CHROME_PATH`).
 
 Open `http://localhost:5173` (or `http://localhost:5173/?demo=stageshow` for the walkthrough). Press `Ctrl+C` to stop both servers cleanly.
 

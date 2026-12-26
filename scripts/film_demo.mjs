@@ -2,7 +2,7 @@
 // Film the standalone Curve Studio Stageshow walkthrough into an animated GIF + H.264 MP4.
 //
 // Usage:
-//   node scripts/film_demo.mjs [--url http://localhost:5174/?demo=stageshow&capture=1]
+//   node scripts/film_demo.mjs [--url http://localhost:5173/?demo=stageshow&capture=1]
 //                              [--gif docs/images/curve-studio-demo.gif]
 //                              [--mp4 docs/images/curve-studio-demo.mp4]
 //                              [--fps 16] [--slow 2] [--keep-frames]
@@ -20,7 +20,7 @@ const opt = (name, fallback) => {
 const has = (name) => args.includes(`--${name}`);
 
 const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
-const url = opt("url", "http://localhost:5174/?demo=stageshow&capture=1");
+const url = opt("url", "http://localhost:5173/?demo=stageshow&capture=1");
 const gifOut = resolve(repoRoot, opt("gif", "docs/images/curve-studio-demo.gif"));
 const mp4Out = resolve(repoRoot, opt("mp4", "docs/images/curve-studio-demo.mp4"));
 const fps = Number(opt("fps", "16"));
@@ -60,10 +60,25 @@ mkdirSync(dirname(gifOut), { recursive: true });
 mkdirSync(dirname(mp4Out), { recursive: true });
 
 const { chromium } = await loadPlaywright();
-const browser = await chromium.launch({
-  channel: process.env.CHROME_PATH ? undefined : "chrome",
-  executablePath: process.env.CHROME_PATH || undefined,
-});
+async function launchBrowser() {
+  if (process.env.CHROME_PATH) {
+    return await chromium.launch({ executablePath: process.env.CHROME_PATH });
+  }
+  try {
+    return await chromium.launch();
+  } catch {
+    try {
+      return await chromium.launch({ channel: "chrome" });
+    } catch {
+      throw new Error(
+        "No Chromium/Chrome binary found. Run:\n" +
+          "  pixi run npx --prefix apps/adjustments-ui playwright-core install chromium\n" +
+          "or set CHROME_PATH to an existing browser binary."
+      );
+    }
+  }
+}
+const browser = await launchBrowser();
 
 try {
   const page = await browser.newPage({

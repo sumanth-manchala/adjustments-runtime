@@ -13,14 +13,33 @@ import time
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-PG_SCRIPT = PROJECT_ROOT / "scripts" / "pg_local.sh"
+PG_SCRIPT = PROJECT_ROOT / "scripts" / "pg_local.py"
 UI_DIR = PROJECT_ROOT / "apps" / "adjustments-ui"
 VALID_MODES = ("postgres_local", "local", "postgres_rustfs")
 
 
-def _default_mode() -> str:
+def _is_root() -> bool:
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def _resolve_mode(explicit_mode: str | None) -> str:
+    if explicit_mode is not None:
+        if explicit_mode == "postgres_local" and _is_root():
+            raise SystemExit(
+                "PostgreSQL refuses to run as root (UID 0). "
+                "Use zero-daemon SQLite instead: --mode local"
+            )
+        return explicit_mode
     env_mode = os.environ.get("STORAGE_MODE")
-    return env_mode if env_mode in VALID_MODES else "postgres_local"
+    if env_mode in VALID_MODES:
+        return env_mode
+    if _is_root():
+        print(
+            "Note: running as root (PostgreSQL refuses root); defaulting to --mode local (SQLite).",
+            flush=True,
+        )
+        return "local"
+    return "postgres_local"
 
 
 def _default_pg_port() -> int:
@@ -89,15 +108,16 @@ def _terminate_procs(procs: list[subprocess.Popen[bytes]]) -> None:
 
 
 def cmd_setup(args: argparse.Namespace) -> None:
-    env = _build_env(args.mode, args.pg_port)
+    mode = _resolve_mode(args.mode)
+    env = _build_env(mode, args.pg_port)
 
     if not args.skip_ui:
         _run(["npm", "--prefix", str(UI_DIR), "install"], env=env)
 
-    if args.mode == "postgres_local":
-        _run(["bash", str(PG_SCRIPT), "init"], env=env)
-        _run(["bash", str(PG_SCRIPT), "start"], env=env)
-    elif args.mode == "postgres_rustfs" and args.docker:
+    if mode == "postgres_local":
+        _run([sys.executable, str(PG_SCRIPT), "init"], env=env)
+        _run([sys.executable, str(PG_SCRIPT), "start"], env=env)
+    elif mode == "postgres_rustfs" and args.docker:
         _run(["docker", "compose", "up", "-d"], env=env)
 
     seed_cmd = [sys.executable, "-m", "examples.seed_iceberg"]
@@ -107,17 +127,18 @@ def cmd_setup(args: argparse.Namespace) -> None:
 
     print(
         "\nSetup complete!\n"
-        f"  Storage mode : {args.mode}\n"
+        f"  Storage mode : {mode}\n"
         "  Start app    : pixi run dev"
-        + (f" --mode {args.mode}" if args.mode != "postgres_local" else "")
-        + (f" --pg-port {args.pg_port}" if args.mode == "postgres_local" and args.pg_port != 54320 else "")
+        + (f" --mode {mode}" if mode != "postgres_local" else "")
+        + (f" --pg-port {args.pg_port}" if mode == "postgres_local" and args.pg_port != 54320 else "")
     )
 
 
 def cmd_seed(args: argparse.Namespace) -> None:
-    env = _build_env(args.mode, args.pg_port)
-    if args.mode == "postgres_local":
-        _run(["bash", str(PG_SCRIPT), "start"], env=env)
+    mode = _resolve_mode(args.mode)
+    env = _build_env(mode, args.pg_port)
+    if mode == "postgres_local":
+        _run([sys.executable, str(PG_SCRIPT), "start"], env=env)
     seed_cmd = [sys.executable, "-m", "examples.seed_iceberg"]
     if args.reset:
         seed_cmd.append("--reset")
@@ -128,6 +149,7 @@ def cmd_start(args: argparse.Namespace) -> None:
     if args.api_only and args.ui_only:
         raise SystemExit("Cannot combine --api-only and --ui-only")
 
+    mode = _resolve_mode(args.mode)
     api_port = args.api_port
     ui_port = args.ui_port
     if args.port is not None:
@@ -137,7 +159,7 @@ def cmd_start(args: argparse.Namespace) -> None:
             api_port = args.port
 
     env = _build_env(
-        args.mode,
+        mode,
         args.pg_port,
         api_host=args.host,
         api_port=api_port,
@@ -145,8 +167,8 @@ def cmd_start(args: argparse.Namespace) -> None:
         delay_ms=args.delay_ms,
     )
 
-    if args.mode == "postgres_local" and not args.ui_only:
-        _run(["bash", str(PG_SCRIPT), "start"], env=env)
+    if mode == "postgres_local" and not args.ui_only:
+        _run([sys.executable, str(PG_SCRIPT), "start"], env=env)
 
     if args.seed and not args.ui_only:
         _run([sys.executable, "-m", "examples.seed_iceberg"], env=env)
@@ -187,7 +209,7 @@ def cmd_start(args: argparse.Namespace) -> None:
             )
         )
 
-    print(f"\nStarting adjustments-runtime (mode={args.mode})")
+    print(f"\nStarting adjustments-runtime (mode={mode})")
     if not args.ui_only:
         print(f"  FastAPI docs  : http://{args.host}:{api_port}/docs")
     if not args.api_only:
@@ -255,8 +277,8 @@ def _add_storage_flags(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--mode",
         choices=VALID_MODES,
-        default=_default_mode(),
-        help="Storage mode: postgres_local (default), local (SQLite), or postgres_rustfs (Docker)",
+        default=None,
+        help="Storage mode: postgres_local (default, or local when running as root), local (SQLite), or postgres_rustfs (Docker)",
     )
     parser.add_argument(
         "--pg-port",
