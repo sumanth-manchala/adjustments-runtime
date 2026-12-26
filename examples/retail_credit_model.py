@@ -23,6 +23,7 @@ class RetailCreditModel(AdjustmentModel):
     iceberg_table = "ccar.retail_credit_base"
     primary_metric = "nco"
     version = "2026.Q4"
+    default_persona = "risk"
 
     def describe(self) -> pa.Schema:
         return pa.schema([
@@ -55,13 +56,35 @@ class RetailCreditModel(AdjustmentModel):
                 min_val=-200.0, max_val=200.0,
             ),
             # Computed output metrics
-            tag_field("start_balance", pa.float64(), role="output_metric", label="Start Balance ($M)", unit="usd", agg="sum"),
-            tag_field("default_balance", pa.float64(), role="output_metric", label="Default Balance ($M)", unit="usd", agg="sum"),
-            tag_field("prepay_balance", pa.float64(), role="output_metric", label="Prepay Balance ($M)", unit="usd", agg="sum"),
-            tag_field("end_balance", pa.float64(), role="output_metric", label="End Balance ($M)", unit="usd", agg="sum"),
-            tag_field("nco", pa.float64(), role="output_metric", label="Net Charge-Offs ($M)", unit="usd", agg="sum"),
-            tag_field("acl", pa.float64(), role="output_metric", label="Allowance / ACL ($M)", unit="usd", agg="sum"),
-            tag_field("provision", pa.float64(), role="output_metric", label="Provision ($M)", unit="usd", agg="sum"),
+            tag_field(
+                "start_balance", pa.float64(), role="output_metric", label="Start Balance ($M)",
+                unit="usd", agg="sum", statement_group="Balances", statement_order=1,
+            ),
+            tag_field(
+                "default_balance", pa.float64(), role="output_metric", label="Default Balance ($M)",
+                unit="usd", agg="sum", statement_group="Balances", statement_order=2,
+            ),
+            tag_field(
+                "prepay_balance", pa.float64(), role="output_metric", label="Prepay Balance ($M)",
+                unit="usd", agg="sum", statement_group="Balances", statement_order=3,
+            ),
+            tag_field(
+                "end_balance", pa.float64(), role="output_metric", label="End Balance ($M)",
+                unit="usd", agg="sum", statement_group="Balances", statement_order=4,
+            ),
+            tag_field(
+                "nco", pa.float64(), role="output_metric", label="Net Charge-Offs ($M)",
+                unit="usd", agg="sum", statement_group="Credit Losses", statement_order=5,
+                overlay_input="nco_overlay",
+            ),
+            tag_field(
+                "acl", pa.float64(), role="output_metric", label="Allowance / ACL ($M)",
+                unit="usd", agg="sum", statement_group="Reserves & Provision", statement_order=6,
+            ),
+            tag_field(
+                "provision", pa.float64(), role="output_metric", label="Provision ($M)",
+                unit="usd", agg="sum", statement_group="Summary", statement_order=7,
+            ),
             # Internal helper columns preserved for downstream weighted allocation
             tag_field("nco_weight", pa.float64(), role="internal", label="Base NCO Weight"),
         ])

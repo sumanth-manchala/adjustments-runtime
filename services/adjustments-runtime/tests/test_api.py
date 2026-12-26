@@ -712,3 +712,89 @@ def test_workbench_global_drafts_and_commits_listing(client: TestClient):
     all_commits = client.get("/api/commits").json()
     assert any(d["name"] == "Workbench Retail WIP" and d["model_id"] == "retail_credit_9q" for d in all_drafts)
     assert any(c["name"] == "Workbench PPNR Commit" and c["model_id"] == "ppnr_9q" for c in all_commits)
+
+
+def test_persona_sessions_statement_metadata_and_governance(client: TestClient):
+    models = {m["model_id"]: m for m in client.get("/api/models").json()}
+    assert models["ppnr_9q"]["default_persona"] == "finance"
+    assert models["retail_credit_9q"]["default_persona"] == "risk"
+    assert models["cre_stress_9q"]["default_persona"] == "risk"
+
+    # Default persona inherits from model ("finance" for ppnr_9q)
+    s_fin = client.post("/api/sessions", json={"model_id": "ppnr_9q"}).json()
+    assert s_fin["persona"] == "finance"
+    sid = s_fin["session_id"]
+
+    # Schema exposes statement_group, statement_order, and overlay_input generically
+    schema = client.get(f"/api/sessions/{sid}/schema").json()
+    cols = schema["manifest"]["columns"]
+    assert cols["nii"]["statement_group"] == "Revenue"
+    assert cols["nii"]["statement_order"] == 1
+    assert cols["non_interest_expense"]["statement_group"] == "Expense"
+    assert cols["non_interest_expense"]["overlay_input"] == "opex_overlay"
+    assert cols["ppnr"]["statement_group"] == "Summary"
+    assert cols["ppnr"]["statement_order"] == 4
+
+    # Persist persona + governance_metadata on draft, commit, and export-pack
+    gov = {
+        "gl_line": "FR Y-14A PPNR - Non-Interest Expense",
+        "variance_category": "Strategic Initiative",
+        "approver": "ALCO / CFO",
+    }
+    draft = client.post(
+        f"/api/sessions/{sid}/drafts",
+        json={
+            "name": "Q4 Finance OpEx Plan",
+            "notes": "Top-down OpEx reduction",
+            "updated_by": "fpa-lead",
+            "persona": "finance",
+            "governance_metadata": gov,
+            "rules": [],
+            "target_metric": "ppnr",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    ).json()
+    assert draft["persona"] == "finance"
+    assert draft["governance_metadata"] == gov
+
+    commit = client.post(
+        f"/api/sessions/{sid}/commit",
+        json={
+            "name": "Q4 Finance Final",
+            "rationale": "ALCO approved",
+            "created_by": "fpa-lead",
+            "persona": "finance",
+            "governance_metadata": gov,
+            "rules": [],
+            "target_metric": "ppnr",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    ).json()
+    assert commit["persona"] == "finance"
+    assert commit["governance_metadata"] == gov
+
+    exp = client.post(
+        f"/api/sessions/{sid}/export-pack",
+        json={
+            "name": "Q4 Finance Pack",
+            "rationale": "ALCO approved",
+            "created_by": "fpa-lead",
+            "persona": "finance",
+            "governance_metadata": gov,
+            "rules": [],
+            "target_metric": "ppnr",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert exp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(exp.content), "r") as zf:
+        manifest = json.loads(zf.read("audit_manifest.json").decode("utf-8"))
+        assert manifest["persona"] == "finance"
+        assert manifest["governance_metadata"] == gov
+
+    # Also verify explicit persona override (e.g., finance persona on retail_credit_9q)
+    s_override = client.post(
+        "/api/sessions",
+        json={"model_id": "retail_credit_9q", "persona": "finance"},
+    ).json()
+    assert s_override["persona"] == "finance"

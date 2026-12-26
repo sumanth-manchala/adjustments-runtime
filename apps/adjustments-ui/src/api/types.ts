@@ -1,3 +1,5 @@
+export type PersonaType = "risk" | "finance";
+
 export interface SnapshotInfo {
   snapshot_id: string;
   timestamp_ms: number;
@@ -12,6 +14,7 @@ export interface ModelInfo {
   iceberg_table: string;
   primary_metric: string;
   version: string;
+  default_persona: PersonaType;
   snapshots: SnapshotInfo[];
 }
 
@@ -29,6 +32,9 @@ export interface ColumnMeta {
   polarity?: "higher_is_worse" | "higher_is_better";
   min_val?: number | null;
   max_val?: number | null;
+  statement_group?: string | null;
+  statement_order?: number | null;
+  overlay_input?: string | null;
 }
 
 export interface SchemaManifest {
@@ -45,6 +51,7 @@ export interface SessionResponse {
   session_id: string;
   model_id: string;
   snapshot_id: string;
+  persona: PersonaType;
   status: "STARTING" | "LOADING_DATA" | "READY" | "FAILED";
   status_detail: string;
   row_count: number;
@@ -114,6 +121,7 @@ export interface DraftResponse {
   session_id: string;
   model_id: string;
   snapshot_id: string;
+  persona: PersonaType;
   name: string;
   notes: string;
   updated_by: string;
@@ -126,6 +134,7 @@ export interface DraftResponse {
     total_delta: number;
     rule_count: number;
   };
+  governance_metadata?: Record<string, string>;
   created_at: string;
   updated_at: string;
 }
@@ -135,6 +144,7 @@ export interface CommitResponse {
   session_id: string;
   model_id: string;
   snapshot_id: string;
+  persona: PersonaType;
   name: string;
   rationale: string;
   created_by: string;
@@ -147,5 +157,6 @@ export interface CommitResponse {
     total_delta: number;
     rule_count: number;
   };
+  governance_metadata?: Record<string, string>;
   created_at: string;
 }

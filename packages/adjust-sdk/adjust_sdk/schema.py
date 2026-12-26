@@ -16,6 +16,7 @@ FieldRole = Literal[
 AggType = Literal["sum", "weighted_avg"]
 UnitType = Literal["usd", "pct", "bps", "count", "ratio"]
 PolarityType = Literal["higher_is_worse", "higher_is_better"]
+PersonaType = Literal["risk", "finance"]
 
 _VALID_ROLES = {
     "scenario_axis",
@@ -43,6 +44,9 @@ class ColumnMeta(BaseModel):
     polarity: PolarityType = "higher_is_worse"
     min_val: float | None = None
     max_val: float | None = None
+    statement_group: str | None = None
+    statement_order: int | None = None
+    overlay_input: str | None = None
 
 
 class SchemaManifest(BaseModel):
@@ -74,6 +78,9 @@ def tag_field(
     polarity: PolarityType | None = None,
     min_val: float | None = None,
     max_val: float | None = None,
+    statement_group: str | None = None,
+    statement_order: int | None = None,
+    overlay_input: str | None = None,
 ) -> pa.Field:
     """Create a PyArrow Field annotated with UTF-8 platform semantics metadata."""
     meta: dict[bytes, bytes] = {
@@ -96,6 +103,12 @@ def tag_field(
         meta[b"min_val"] = str(float(min_val)).encode("utf-8")
     if max_val is not None:
         meta[b"max_val"] = str(float(max_val)).encode("utf-8")
+    if statement_group is not None:
+        meta[b"statement_group"] = statement_group.encode("utf-8")
+    if statement_order is not None:
+        meta[b"statement_order"] = str(int(statement_order)).encode("utf-8")
+    if overlay_input is not None:
+        meta[b"overlay_input"] = overlay_input.encode("utf-8")
     return pa.field(name, arrow_type, nullable=True, metadata=meta)
 
 
@@ -115,6 +128,15 @@ def _parse_float(raw: str | None) -> float | None:
         return None
     try:
         return float(raw)
+    except ValueError:
+        return None
+
+
+def _parse_int(raw: str | None) -> int | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        return int(raw)
     except ValueError:
         return None
 
@@ -154,6 +176,9 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
             ),
             min_val=_parse_float(meta.get("min_val")),
             max_val=_parse_float(meta.get("max_val")),
+            statement_group=meta.get("statement_group") or None,
+            statement_order=_parse_int(meta.get("statement_order")),
+            overlay_input=meta.get("overlay_input") or None,
         )
         manifest.columns[col.name] = col
         if role == "scenario_axis":

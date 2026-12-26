@@ -6,6 +6,7 @@ import type {
   DraftResponse,
   EvaluateResponse,
   ModelInfo,
+  PersonaType,
   SchemaResponse,
   SessionResponse,
 } from "./types";
@@ -31,10 +32,10 @@ export const api = {
 
   listModels: () => jsonFetch<ModelInfo[]>("/api/models"),
 
-  createSession: (model_id: string, snapshot_id?: string) =>
+  createSession: (model_id: string, snapshot_id?: string, persona?: PersonaType) =>
     jsonFetch<SessionResponse>("/api/sessions", {
       method: "POST",
-      body: JSON.stringify({ model_id, snapshot_id: snapshot_id ?? null }),
+      body: JSON.stringify({ model_id, snapshot_id: snapshot_id ?? null, persona: persona ?? null }),
     }),
 
   getSessionStatus: (sessionId: string) =>
@@ -95,6 +96,8 @@ export const api = {
       name: string;
       notes: string;
       updated_by: string;
+      persona?: PersonaType;
+      governance_metadata?: Record<string, string>;
       rules: AdjustmentRule[];
       target_metric: string;
       filters: Record<string, (string | number)[]>;
@@ -121,6 +124,8 @@ export const api = {
       name: string;
       rationale: string;
       created_by: string;
+      persona?: PersonaType;
+      governance_metadata?: Record<string, string>;
       rules: AdjustmentRule[];
       target_metric: string;
       filters: Record<string, (string | number)[]>;
@@ -142,6 +147,8 @@ export const api = {
       name?: string;
       rationale?: string;
       created_by?: string;
+      persona?: PersonaType;
+      governance_metadata?: Record<string, string>;
       rules: AdjustmentRule[];
       target_metric: string;
       group_by?: string[];

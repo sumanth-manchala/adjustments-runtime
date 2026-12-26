@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
-import { Download, GitCompareArrows, Loader2, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, GitCompareArrows, Loader2, Trash2, X } from "lucide-react";
 import { api, formatMetric, isDeltaFavorable } from "./api/client";
 import type {
   AdjustmentRule,
   CommitResponse,
   CompareSeries,
   DraftResponse,
+  PersonaType,
   SessionResponse,
 } from "./api/types";
 import { AccessibleModal } from "./components/AccessibleModal";
 import { AdjustmentWorkbench, type OpenSessionIntent } from "./components/AdjustmentWorkbench";
 import { ChartsPanel } from "./components/ChartsPanel";
 import { CurveEditor } from "./components/CurveEditor";
+import { FinanceStatementGrid } from "./components/FinanceStatementGrid";
 import { ForecastGrid } from "./components/ForecastGrid";
 import { RulesSidebar } from "./components/RulesSidebar";
 import { SessionSidebar } from "./components/SessionSidebar";
@@ -32,6 +34,7 @@ function splitUsdParts(value: number): { main: string; frac: string } {
 interface ActiveSessionMeta {
   modelId: string;
   snapshotId: string;
+  persona: PersonaType;
   title: string;
   sourceKind: "new" | "draft" | "commit";
   sourceHash?: string;
@@ -70,6 +73,10 @@ export default function App() {
 
   const [matrixTable, setMatrixTable] = useState<Table | null>(null);
   const [childMatrixTable, setChildMatrixTable] = useState<Table | null>(null);
+  const [statementTable, setStatementTable] = useState<Table | null>(null);
+  const [statementSubTable, setStatementSubTable] = useState<Table | null>(null);
+  const [financeSubRowDim, setFinanceSubRowDim] = useState<string | null>(null);
+  const [driverCurveOpen, setDriverCurveOpen] = useState(false);
   const [tsTable, setTsTable] = useState<Table | null>(null);
   const [inputSeriesTable, setInputSeriesTable] = useState<Table | null>(null);
   const [evalMeta, setEvalMeta] = useState<{ latency: number; hit: boolean; hash: string } | null>(null);
@@ -82,17 +89,19 @@ export default function App() {
   const [compareSeries, setCompareSeries] = useState<CompareSeries[]>([]);
   const [exportingPack, setExportingPack] = useState(false);
 
-  // Modals
+  // Modals & persona governance metadata
   const [publishOpen, setPublishOpen] = useState(false);
   const [pkgName, setPkgName] = useState("");
   const [pkgNotes, setPkgNotes] = useState("");
   const [pkgUser, setPkgUser] = useState("modeler");
+  const [govMeta, setGovMeta] = useState<Record<string, string>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTab, setHistoryTab] = useState<"drafts" | "commits">("drafts");
   const [demoOpen, setDemoOpen] = useState(false);
 
   const selectedModelId = activeSessionMeta?.modelId ?? "";
   const selectedSnapshotId = activeSessionMeta?.snapshotId ?? "";
+  const activePersona: PersonaType = activeSessionMeta?.persona ?? "risk";
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -147,6 +156,10 @@ export default function App() {
     setSessionId(null);
     setMatrixTable(null);
     setChildMatrixTable(null);
+    setStatementTable(null);
+    setStatementSubTable(null);
+    setFinanceSubRowDim(null);
+    setDriverCurveOpen(false);
     setTsTable(null);
     setInputSeriesTable(null);
     setEvalMeta(null);
@@ -167,10 +180,12 @@ export default function App() {
     setPkgName(intent.title);
     setPkgNotes(intent.notes);
     setPkgUser(intent.owner || "modeler");
+    setGovMeta(intent.governanceMetadata ?? {});
 
     setActiveSessionMeta({
       modelId: intent.modelId,
       snapshotId: intent.snapshotId,
+      persona: intent.persona,
       title: intent.title,
       sourceKind: intent.sourceKind,
       sourceHash: intent.sourceHash,
@@ -197,7 +212,7 @@ export default function App() {
     setSessionId(null);
 
     api
-      .createSession(selectedModelId, selectedSnapshotId)
+      .createSession(selectedModelId, selectedSnapshotId, activePersona)
       .then((res) => {
         if (!cancelled) setSessionId(res.session_id);
       })
@@ -208,7 +223,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [view, selectedModelId, selectedSnapshotId, sessionNonce]);
+  }, [view, selectedModelId, selectedSnapshotId, activePersona, sessionNonce]);
 
   const sessionQ = useQuery<SessionResponse>({
     queryKey: ["session-status", sessionId],
@@ -247,7 +262,9 @@ export default function App() {
     setActiveTimeAxis(schema.manifest.time_axis?.name ?? schema.manifest.time_axes[0]?.name ?? "");
     const firstEditable = schema.manifest.input_metrics.find((m) => m.editable);
     setActiveInputMetric(firstEditable?.name ?? "");
-    setGroupByDim(schema.manifest.dimensions[0]?.name ?? "");
+    const firstDim = schema.manifest.dimensions[0]?.name ?? "";
+    setGroupByDim(firstDim);
+    setFinanceSubRowDim(firstDim || null);
     setDrillDownDim(null);
     setActiveMetric(schema.primary_metric);
   }, [schema?.session_id]);
@@ -288,14 +305,23 @@ export default function App() {
           drillDownDim && drillDownDim !== groupByDim && schema.manifest.columns[drillDownDim]
             ? drillDownDim
             : null;
+        const allOutputMetricNames = schema.manifest.output_metrics.map((m) => m.name);
+        const activeFinSub =
+          activePersona === "finance" &&
+          financeSubRowDim &&
+          schema.manifest.columns[financeSubRowDim]
+            ? financeSubRowDim
+            : null;
 
-        const [matTbl, outTbl, inTbl, childTbl] = await Promise.all([
-          api.queryArrow(sessionId, {
-            stack_hash: evalRes.stack_hash,
-            group_by: [groupByDim, activeTimeAxis],
-            filters,
-            metrics: [activeMetric],
-          }),
+        const [matTbl, outTbl, inTbl, childTbl, stmtTbl, stmtSubTbl] = await Promise.all([
+          activePersona === "risk"
+            ? api.queryArrow(sessionId, {
+                stack_hash: evalRes.stack_hash,
+                group_by: [groupByDim, activeTimeAxis],
+                filters,
+                metrics: [activeMetric],
+              })
+            : Promise.resolve(null),
           api.queryArrow(sessionId, {
             stack_hash: evalRes.stack_hash,
             group_by: [activeTimeAxis],
@@ -308,7 +334,7 @@ export default function App() {
             filters,
             metrics: [activeInputMetric],
           }),
-          activeDrillDown
+          activePersona === "risk" && activeDrillDown
             ? api.queryArrow(sessionId, {
                 stack_hash: evalRes.stack_hash,
                 group_by: [groupByDim, activeDrillDown, activeTimeAxis],
@@ -316,10 +342,28 @@ export default function App() {
                 metrics: [activeMetric],
               })
             : Promise.resolve(null),
+          activePersona === "finance" && allOutputMetricNames.length > 0
+            ? api.queryArrow(sessionId, {
+                stack_hash: evalRes.stack_hash,
+                group_by: [activeTimeAxis],
+                filters,
+                metrics: allOutputMetricNames,
+              })
+            : Promise.resolve(null),
+          activePersona === "finance" && activeFinSub && allOutputMetricNames.length > 0
+            ? api.queryArrow(sessionId, {
+                stack_hash: evalRes.stack_hash,
+                group_by: [activeFinSub, activeTimeAxis],
+                filters,
+                metrics: allOutputMetricNames,
+              })
+            : Promise.resolve(null),
         ]);
         if (cancelled) return;
         setMatrixTable(matTbl);
         setChildMatrixTable(childTbl);
+        setStatementTable(stmtTbl);
+        setStatementSubTable(stmtSubTbl);
         setTsTable(outTbl);
         setInputSeriesTable(inTbl);
       } catch (err) {
@@ -335,11 +379,13 @@ export default function App() {
     sessionId,
     isReady,
     schema,
+    activePersona,
     rules,
     filters,
     activeTimeAxis,
     groupByDim,
     drillDownDim,
+    financeSubRowDim,
     activeMetric,
     activeInputMetric,
   ]);
@@ -524,6 +570,8 @@ export default function App() {
         name: pkgName.trim() || `${activeModelName} Audit Pack`,
         rationale: pkgNotes.trim(),
         created_by: pkgUser.trim() || "modeler",
+        persona: activePersona,
+        governance_metadata: govMeta,
         rules,
         target_metric: activeMetric,
         group_by: drillDownDim ? [groupByDim, drillDownDim] : [groupByDim],
@@ -636,6 +684,8 @@ export default function App() {
         name: draftName,
         notes: pkgNotes.trim(),
         updated_by: pkgUser.trim() || "modeler",
+        persona: activePersona,
+        governance_metadata: govMeta,
         rules,
         target_metric: activeMetric,
         filters,
@@ -659,6 +709,8 @@ export default function App() {
         name: pkgName.trim(),
         rationale: pkgNotes.trim(),
         created_by: pkgUser.trim() || "modeler",
+        persona: activePersona,
+        governance_metadata: govMeta,
         rules,
         target_metric: activeMetric,
         filters,
@@ -738,11 +790,12 @@ export default function App() {
         Skip to main content
       </a>
 
-      {/* Left Session Sidebar (Locked Model + Snapshot, Collapsible Metrics & Slice Dimensions) */}
+      {/* Left Session Sidebar (Locked Model + Snapshot + Persona, Collapsible Metrics & Slice Dimensions) */}
       {leftRailOpen && (
         <SessionSidebar
           model={currentModel}
           snapshotId={selectedSnapshotId}
+          persona={activePersona}
           session={sessionQ.data ?? null}
           schema={schema}
           rules={rules}
@@ -918,53 +971,129 @@ export default function App() {
               </div>
             </section>
 
-            {/* Flush Curve Studio Split */}
-            <div className="studio-split">
-              <CurveEditor
-                inputSeriesTable={inputSeriesTable}
-                timeAxisName={activeTimeAxis}
-                timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
-                inputMeta={inputMeta}
-                activeFilters={filters}
-                scenarioAxisName={scenarioAxisName}
-                onApplyGraphRule={handleApplyGraphRule}
-                onApplyBatchRules={handleApplyBatchRules}
-                onResetSlice={handleResetSlice}
-              />
+            {activePersona === "finance" ? (
+              <>
+                {/* Finance Persona Primary Surface: Stacked P&L Statement + Inline Breakback */}
+                <FinanceStatementGrid
+                  statementTable={statementTable}
+                  subRowsTable={statementSubTable}
+                  outputMetrics={schema.manifest.output_metrics}
+                  allColumns={schema.manifest.columns}
+                  dimensions={schema.manifest.dimensions}
+                  timeAxisName={activeTimeAxis}
+                  activeMetric={activeMetric}
+                  onSelectActiveMetric={setActiveMetric}
+                  displayMode={displayMode}
+                  onDisplayModeChange={setDisplayMode}
+                  subRowDim={financeSubRowDim}
+                  onChangeSubRowDim={setFinanceSubRowDim}
+                  activeFilters={filters}
+                  scenarioAxisName={scenarioAxisName}
+                  theme={theme}
+                  onApplyBreakbackRule={(rule) => updateRules((prev) => [...prev, rule])}
+                />
 
-              <ChartsPanel
-                timeSeriesTable={tsTable}
-                timeAxisName={activeTimeAxis}
-                metricMeta={metricMeta}
-                attributionSteps={attrQ.data?.steps ?? []}
-                theme={theme}
-                compareSeries={compareSeries}
-              />
-            </div>
+                {/* Collapsible Driver Curve for Rate / Volume Drivers */}
+                <section className="driver-drawer">
+                  <button
+                    type="button"
+                    className="driver-drawer-trigger"
+                    aria-expanded={driverCurveOpen}
+                    aria-controls="finance-driver-curve-panel"
+                    onClick={() => setDriverCurveOpen((o) => !o)}
+                  >
+                    <span className="driver-drawer-left">
+                      {driverCurveOpen ? (
+                        <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                      ) : (
+                        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                      )}
+                      <span>Driver curve · {inputMeta?.label ?? "Input driver"}</span>
+                    </span>
+                    <span className="driver-drawer-hint">
+                      {driverCurveOpen ? "Hide curve editor" : "Expand to tweak rate & volume curves"}
+                    </span>
+                  </button>
+                  {driverCurveOpen && (
+                    <div id="finance-driver-curve-panel" className="driver-drawer-body">
+                      <CurveEditor
+                        inputSeriesTable={inputSeriesTable}
+                        timeAxisName={activeTimeAxis}
+                        timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
+                        inputMeta={inputMeta}
+                        activeFilters={filters}
+                        scenarioAxisName={scenarioAxisName}
+                        onApplyGraphRule={handleApplyGraphRule}
+                        onApplyBatchRules={handleApplyBatchRules}
+                        onResetSlice={handleResetSlice}
+                      />
+                    </div>
+                  )}
+                </section>
 
-            <ForecastGrid
-              arrowTable={matrixTable}
-              groupByDim={groupByDim}
-              rowOptions={schema.manifest.dimensions}
-              onChangeGroupByDim={setGroupByDim}
-              timeAxisName={activeTimeAxis}
-              metricMeta={metricMeta}
-              displayMode={displayMode}
-              onDisplayModeChange={setDisplayMode}
-              theme={theme}
-              drillDownDim={drillDownDim}
-              drillDownOptions={drillDownOptions}
-              onChangeDrillDownDim={(dim) => setDrillDownDim(dim && dim !== groupByDim ? dim : null)}
-              childArrowTable={childMatrixTable}
-              onCellQuickTweak={(dimVal, period, childDimVal) => {
-                setRightRailOpen(true);
-                setQuickDraft(
-                  childDimVal && drillDownDim
-                    ? { dim: drillDownDim, value: childDimVal, period }
-                    : { dim: groupByDim, value: dimVal, period },
-                );
-              }}
-            />
+                {/* Output Impact & Attribution Charts */}
+                <div className="finance-impact-wrap">
+                  <ChartsPanel
+                    timeSeriesTable={tsTable}
+                    timeAxisName={activeTimeAxis}
+                    metricMeta={metricMeta}
+                    attributionSteps={attrQ.data?.steps ?? []}
+                    theme={theme}
+                    compareSeries={compareSeries}
+                  />
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Risk Persona Primary Surface: Curve Studio + Output Impact + Cohort Matrix */}
+                <div className="studio-split">
+                  <CurveEditor
+                    inputSeriesTable={inputSeriesTable}
+                    timeAxisName={activeTimeAxis}
+                    timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
+                    inputMeta={inputMeta}
+                    activeFilters={filters}
+                    scenarioAxisName={scenarioAxisName}
+                    onApplyGraphRule={handleApplyGraphRule}
+                    onApplyBatchRules={handleApplyBatchRules}
+                    onResetSlice={handleResetSlice}
+                  />
+
+                  <ChartsPanel
+                    timeSeriesTable={tsTable}
+                    timeAxisName={activeTimeAxis}
+                    metricMeta={metricMeta}
+                    attributionSteps={attrQ.data?.steps ?? []}
+                    theme={theme}
+                    compareSeries={compareSeries}
+                  />
+                </div>
+
+                <ForecastGrid
+                  arrowTable={matrixTable}
+                  groupByDim={groupByDim}
+                  rowOptions={schema.manifest.dimensions}
+                  onChangeGroupByDim={setGroupByDim}
+                  timeAxisName={activeTimeAxis}
+                  metricMeta={metricMeta}
+                  displayMode={displayMode}
+                  onDisplayModeChange={setDisplayMode}
+                  theme={theme}
+                  drillDownDim={drillDownDim}
+                  drillDownOptions={drillDownOptions}
+                  onChangeDrillDownDim={(dim) => setDrillDownDim(dim && dim !== groupByDim ? dim : null)}
+                  childArrowTable={childMatrixTable}
+                  onCellQuickTweak={(dimVal, period, childDimVal) => {
+                    setRightRailOpen(true);
+                    setQuickDraft(
+                      childDimVal && drillDownDim
+                        ? { dim: drillDownDim, value: childDimVal, period }
+                        : { dim: groupByDim, value: dimVal, period },
+                    );
+                  }}
+                />
+              </>
+            )}
           </div>
         )}
       </main>
@@ -1004,7 +1133,9 @@ export default function App() {
         >
           <div className="modal-header">
             <h2 id="publish-modal-title" className="modal-title-heading">
-              Review &amp; publish package (SR 11-7)
+              {activePersona === "finance"
+                ? "Review & publish package (FP&A / ALCO)"
+                : "Review & publish package (SR 11-7)"}
             </h2>
             <button
               type="button"
@@ -1023,7 +1154,11 @@ export default function App() {
                   id="pkg-name-input"
                   className="input"
                   required
-                  placeholder="e.g., CCAR 2026 Q4 Overlays"
+                  placeholder={
+                    activePersona === "finance"
+                      ? "e.g., Q4 PPNR ALCO Overlays"
+                      : "e.g., CCAR 2026 Q4 Overlays"
+                  }
                   value={pkgName}
                   onChange={(e) => setPkgName(e.target.value)}
                 />
@@ -1038,13 +1173,97 @@ export default function App() {
                 />
               </div>
             </div>
+
+            {activePersona === "finance" ? (
+              <div className="field-grid-3">
+                <div className="field-row">
+                  <label htmlFor="gov-gl-line">GL / FR Y-14A line</label>
+                  <input
+                    id="gov-gl-line"
+                    className="input"
+                    placeholder="e.g., PPNR — Non-Interest Expense"
+                    value={govMeta.gl_line ?? ""}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, gl_line: e.target.value }))}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="gov-variance-cat">Variance category</label>
+                  <select
+                    id="gov-variance-cat"
+                    className="select"
+                    value={govMeta.variance_category ?? "Business Judgment"}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, variance_category: e.target.value }))}
+                  >
+                    <option value="Business Judgment">Business Judgment</option>
+                    <option value="Strategic Initiative">Strategic Initiative</option>
+                    <option value="Rate / Deposit Beta">Rate / Deposit Beta</option>
+                    <option value="One-Time / Litigation">One-Time / Litigation</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label htmlFor="gov-approver">ALCO / CFO approver</label>
+                  <input
+                    id="gov-approver"
+                    className="input"
+                    placeholder="e.g., Corporate Treasury / CFO"
+                    value={govMeta.approver ?? ""}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, approver: e.target.value }))}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="field-grid-3">
+                <div className="field-row">
+                  <label htmlFor="gov-limitation">SR 11-7 limitation</label>
+                  <input
+                    id="gov-limitation"
+                    className="input"
+                    placeholder="e.g., Tail PD nonlinearity"
+                    value={govMeta.model_limitation ?? ""}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, model_limitation: e.target.value }))}
+                  />
+                </div>
+                <div className="field-row">
+                  <label htmlFor="gov-materiality">Materiality tier</label>
+                  <select
+                    id="gov-materiality"
+                    className="select"
+                    value={govMeta.materiality ?? "Moderate"}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, materiality: e.target.value }))}
+                  >
+                    <option value="Low">Low (Tier 3)</option>
+                    <option value="Moderate">Moderate (Tier 2)</option>
+                    <option value="High">High (MRM Committee)</option>
+                  </select>
+                </div>
+                <div className="field-row">
+                  <label htmlFor="gov-sunset">Sunset review cycle</label>
+                  <input
+                    id="gov-sunset"
+                    className="input"
+                    placeholder="e.g., CCAR 2027.Q1"
+                    value={govMeta.sunset_cycle ?? ""}
+                    onChange={(e) => setGovMeta((g) => ({ ...g, sunset_cycle: e.target.value }))}
+                  />
+                </div>
+              </div>
+            )}
+
             <div className="field-row">
-              <label htmlFor="pkg-notes-input">Executive rationale &amp; sunset plan</label>
+              <label htmlFor="pkg-notes-input">
+                {activePersona === "finance"
+                  ? "Executive variance commentary & sign-off notes"
+                  : "Executive rationale & sunset plan"}
+              </label>
               <textarea
                 id="pkg-notes-input"
                 className="textarea"
                 rows={2}
-                placeholder="Document rationale, model limitation addressed, double-counting check..."
+                placeholder={
+                  activePersona === "finance"
+                    ? "Summarize budget / strategic driver, GL tie-out, and ALCO review notes..."
+                    : "Document rationale, model limitation addressed, double-counting check..."
+                }
                 value={pkgNotes}
                 onChange={(e) => setPkgNotes(e.target.value)}
               />

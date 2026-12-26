@@ -9,11 +9,12 @@ import {
   SlidersHorizontal,
   Table2,
 } from "lucide-react";
-import type { AdjustmentRule, ModelInfo, SchemaResponse, SessionResponse } from "../api/types";
+import type { AdjustmentRule, ModelInfo, PersonaType, SchemaResponse, SessionResponse } from "../api/types";
 
 interface SessionSidebarProps {
   model: ModelInfo | undefined;
   snapshotId: string;
+  persona: PersonaType;
   session: SessionResponse | null;
   schema: SchemaResponse | null;
   rules: AdjustmentRule[];
@@ -38,6 +39,7 @@ interface SessionSidebarProps {
 export function SessionSidebar({
   model,
   snapshotId,
+  persona,
   session,
   schema,
   rules,
@@ -67,6 +69,14 @@ export function SessionSidebar({
   const editableInputs = useMemo(
     () => (schema ? schema.manifest.input_metrics.filter((m) => m.editable) : []),
     [schema],
+  );
+  const dollarOverlays = useMemo(
+    () => editableInputs.filter((m) => m.agg === "sum"),
+    [editableInputs],
+  );
+  const rateDrivers = useMemo(
+    () => editableInputs.filter((m) => m.agg !== "sum"),
+    [editableInputs],
   );
   const outputMetrics = schema?.manifest.output_metrics ?? [];
   const regularDims = schema?.manifest.dimensions ?? [];
@@ -135,11 +145,11 @@ export function SessionSidebar({
 
         <div
           className="locked-context-card"
-          title={`Locked to ${model?.display_name ?? session?.model_id ?? "model"} · Iceberg snapshot ${snapshotId}`}
+          title={`Locked to ${model?.display_name ?? session?.model_id ?? "model"} · Iceberg snapshot ${snapshotId} · ${persona === "finance" ? "Finance" : "Risk"} persona`}
         >
           <div className="locked-context-head">
             <Lock size={11} strokeWidth={2} aria-hidden="true" />
-            <span>Locked session</span>
+            <span>Locked · {persona === "finance" ? "Finance" : "Risk"}</span>
           </div>
           <div className="locked-context-model">
             {model?.display_name ?? session?.model_id ?? "Loading model…"}
@@ -244,11 +254,30 @@ export function SessionSidebar({
                     value={activeInputMetric}
                     onChange={(e) => onInputMetricChange(e.target.value)}
                   >
-                    {editableInputs.map((m) => (
-                      <option key={m.name} value={m.name}>
-                        {m.label}
-                      </option>
-                    ))}
+                    {persona === "finance" && dollarOverlays.length > 0 && rateDrivers.length > 0 ? (
+                      <>
+                        <optgroup label="Rate &amp; Volume Drivers">
+                          {rateDrivers.map((m) => (
+                            <option key={m.name} value={m.name}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="Dollar Overlays ($M)">
+                          {dollarOverlays.map((m) => (
+                            <option key={m.name} value={m.name}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      </>
+                    ) : (
+                      editableInputs.map((m) => (
+                        <option key={m.name} value={m.name}>
+                          {m.label}
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
 

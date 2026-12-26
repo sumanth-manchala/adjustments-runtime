@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from adjust_sdk import AdjustmentRule, SchemaManifest
+from adjust_sdk import AdjustmentRule, PersonaType, SchemaManifest
 
 
 class SnapshotInfo(BaseModel):
@@ -22,18 +22,21 @@ class ModelInfo(BaseModel):
     iceberg_table: str
     primary_metric: str
     version: str
+    default_persona: PersonaType = "risk"
     snapshots: list[SnapshotInfo] = Field(default_factory=list)
 
 
 class CreateSessionRequest(BaseModel):
     model_id: str
     snapshot_id: str | None = None
+    persona: PersonaType | None = None
 
 
 class SessionResponse(BaseModel):
     session_id: str
     model_id: str
     snapshot_id: str
+    persona: PersonaType = "risk"
     status: str
     status_detail: str
     row_count: int = 0
@@ -94,6 +97,8 @@ class CommitRequest(BaseModel):
     name: str
     rationale: str = ""
     created_by: str = "modeler"
+    persona: PersonaType | None = None
+    governance_metadata: dict[str, Any] = Field(default_factory=dict)
     rules: list[AdjustmentRule] = Field(default_factory=list)
     target_metric: str | None = None
     filters: dict[str, list[Any]] = Field(default_factory=dict)
@@ -104,6 +109,8 @@ class SaveDraftRequest(BaseModel):
     name: str
     notes: str = ""
     updated_by: str = "modeler"
+    persona: PersonaType | None = None
+    governance_metadata: dict[str, Any] = Field(default_factory=dict)
     rules: list[AdjustmentRule] = Field(default_factory=list)
     target_metric: str | None = None
     filters: dict[str, list[Any]] = Field(default_factory=dict)
@@ -114,12 +121,14 @@ class DraftResponse(BaseModel):
     session_id: str
     model_id: str
     snapshot_id: str
+    persona: PersonaType = "risk"
     name: str
     notes: str
     updated_by: str
     stack_hash: str
     rules: list[AdjustmentRule]
     summary: dict[str, Any]
+    governance_metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
 
@@ -129,12 +138,14 @@ class CommitResponse(BaseModel):
     session_id: str
     model_id: str
     snapshot_id: str
+    persona: PersonaType = "risk"
     name: str
     rationale: str
     created_by: str
     stack_hash: str
     rules: list[AdjustmentRule]
     summary: dict[str, Any]
+    governance_metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
 
 
@@ -142,6 +153,8 @@ class ExportPackRequest(BaseModel):
     name: str = "Sandbox Audit Pack"
     rationale: str = ""
     created_by: str = "modeler"
+    persona: PersonaType | None = None
+    governance_metadata: dict[str, Any] = Field(default_factory=dict)
     rules: list[AdjustmentRule] = Field(default_factory=list)
     target_metric: str | None = None
     group_by: list[str] = Field(default_factory=list)

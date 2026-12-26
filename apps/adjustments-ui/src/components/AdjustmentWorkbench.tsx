@@ -14,16 +14,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { CommitResponse, DraftResponse, ModelInfo } from "../api/types";
+import type { CommitResponse, DraftResponse, ModelInfo, PersonaType } from "../api/types";
 import { AccessibleModal } from "./AccessibleModal";
 
 export interface OpenSessionIntent {
   modelId: string;
   snapshotId: string;
+  persona: PersonaType;
   rebasedFromSnapshotId?: string;
   title: string;
   owner: string;
   notes: string;
+  governanceMetadata?: Record<string, string>;
   sourceKind: "new" | "draft" | "commit";
   draftId: string | null;
   sourceHash?: string;
@@ -46,6 +48,7 @@ interface WorkbenchItem {
   key: string;
   id: string;
   kind: "draft" | "commit";
+  persona: PersonaType;
   name: string;
   modelId: string;
   modelName: string;
@@ -58,6 +61,7 @@ interface WorkbenchItem {
   targetMetric: string;
   totalDelta: number;
   notes: string;
+  governanceMetadata: Record<string, string>;
   stackHash: string;
   rules: DraftResponse["rules"];
 }
@@ -102,6 +106,7 @@ export function AdjustmentWorkbench({
   const [newModalOpen, setNewModalOpen] = useState(false);
   const [newModelId, setNewModelId] = useState("");
   const [newSnapshotId, setNewSnapshotId] = useState("");
+  const [newPersona, setNewPersona] = useState<PersonaType>("risk");
   const [newTitle, setNewTitle] = useState("");
   const [newOwner, setNewOwner] = useState("modeler");
 
@@ -120,6 +125,7 @@ export function AdjustmentWorkbench({
     if (!newModelId && models.length > 0) {
       setNewModelId(models[0].model_id);
       setNewSnapshotId(models[0].snapshots[0]?.snapshot_id ?? "");
+      setNewPersona(models[0].default_persona ?? "risk");
     }
   }, [models, newModelId]);
 
@@ -127,6 +133,9 @@ export function AdjustmentWorkbench({
     setNewModelId(modelId);
     const m = models.find((x) => x.model_id === modelId);
     setNewSnapshotId(m?.snapshots[0]?.snapshot_id ?? "");
+    if (m) {
+      setNewPersona(m.default_persona ?? "risk");
+    }
   };
 
   const openNewModalForModel = (modelId?: string) => {
@@ -134,6 +143,7 @@ export function AdjustmentWorkbench({
     if (target) {
       setNewModelId(target.model_id);
       setNewSnapshotId(target.snapshots[0]?.snapshot_id ?? "");
+      setNewPersona(target.default_persona ?? "risk");
       setNewTitle(`${target.display_name.split("(")[0].trim()} · ${target.version} Adjustments`);
     } else {
       setNewTitle("");
@@ -149,9 +159,11 @@ export function AdjustmentWorkbench({
     onOpenSession({
       modelId: selectedNewModel.model_id,
       snapshotId: newSnapshotId,
+      persona: newPersona,
       title,
       owner: newOwner.trim() || "modeler",
       notes: "",
+      governanceMetadata: {},
       sourceKind: "new",
       draftId: null,
       initialRules: [],
@@ -173,6 +185,7 @@ export function AdjustmentWorkbench({
         key: `draft:${d.id}`,
         id: d.id,
         kind: "draft",
+        persona: d.persona ?? modelMap.get(d.model_id)?.default_persona ?? "risk",
         name: d.name,
         modelId: d.model_id,
         modelName: modelMap.get(d.model_id)?.display_name ?? d.model_id,
@@ -185,6 +198,7 @@ export function AdjustmentWorkbench({
         targetMetric: d.summary?.target_metric ?? modelMap.get(d.model_id)?.primary_metric ?? "",
         totalDelta: d.summary?.total_delta ?? 0,
         notes: d.notes,
+        governanceMetadata: d.governance_metadata ?? {},
         stackHash: d.stack_hash,
         rules: d.rules,
       };
@@ -196,6 +210,7 @@ export function AdjustmentWorkbench({
         key: `commit:${c.id}`,
         id: c.id,
         kind: "commit",
+        persona: c.persona ?? modelMap.get(c.model_id)?.default_persona ?? "risk",
         name: c.name,
         modelId: c.model_id,
         modelName: modelMap.get(c.model_id)?.display_name ?? c.model_id,
@@ -208,6 +223,7 @@ export function AdjustmentWorkbench({
         targetMetric: c.summary?.target_metric ?? modelMap.get(c.model_id)?.primary_metric ?? "",
         totalDelta: c.summary?.total_delta ?? 0,
         notes: c.rationale,
+        governanceMetadata: c.governance_metadata ?? {},
         stackHash: c.stack_hash,
         rules: c.rules,
       };
@@ -225,11 +241,13 @@ export function AdjustmentWorkbench({
     onOpenSession({
       modelId: item.modelId,
       snapshotId: targetSnap,
+      persona: item.persona,
       rebasedFromSnapshotId:
         !item.snapshotAvailable && item.latestSnapshotId ? item.snapshotId : undefined,
       title: item.name,
       owner: item.actor,
       notes: item.notes,
+      governanceMetadata: item.governanceMetadata,
       sourceKind: item.kind,
       draftId: item.kind === "draft" ? item.id : null,
       sourceHash: item.stackHash,
@@ -442,6 +460,9 @@ export function AdjustmentWorkbench({
                                 </>
                               )}
                             </span>
+                            <span className={`wb-persona-pill ${item.persona}`}>
+                              {item.persona === "finance" ? "Finance" : "Risk"}
+                            </span>
                           </div>
                           {item.notes && <div className="wb-row-notes">{item.notes}</div>}
                         </td>
@@ -543,7 +564,12 @@ export function AdjustmentWorkbench({
                     <div key={m.model_id} className="wb-model-card">
                       <div className="wb-model-card-top">
                         <div>
-                          <div className="wb-model-card-title">{m.display_name}</div>
+                          <div className="wb-model-card-title-row">
+                            <span className="wb-model-card-title">{m.display_name}</span>
+                            <span className={`wb-persona-pill ${m.default_persona ?? "risk"}`}>
+                              {m.default_persona === "finance" ? "Finance" : "Risk"}
+                            </span>
+                          </div>
                           <div className="wb-model-card-meta mono">
                             {m.version} · {m.snapshots.length}{" "}
                             {m.snapshots.length === 1 ? "snapshot" : "snapshots"}
@@ -620,34 +646,50 @@ export function AdjustmentWorkbench({
               </div>
             </div>
 
-            <div className="field-row">
-              <label htmlFor="new-session-snapshot">2. Base Iceberg snapshot (locked once started)</label>
-              <select
-                id="new-session-snapshot"
-                className="select mono"
-                value={newSnapshotId}
-                onChange={(e) => setNewSnapshotId(e.target.value)}
-                disabled={!selectedNewModel || selectedNewModel.snapshots.length === 0}
-              >
-                {(selectedNewModel?.snapshots ?? []).map((s, idx) => (
-                  <option key={s.snapshot_id} value={s.snapshot_id}>
-                    {idx === 0 ? "Latest" : `v-${idx}`} · snap {s.snapshot_id.slice(-8)} ·{" "}
-                    {s.row_count.toLocaleString()} rows · {new Date(s.timestamp_ms).toLocaleDateString()}
-                  </option>
-                ))}
-              </select>
-              <div className="wb-lock-notice">
-                <Lock size={12} strokeWidth={2} aria-hidden="true" />
-                <span>
-                  Model and Iceberg snapshot are pinned for SR 11-7 auditability and cannot be changed inside the
-                  session.
-                </span>
+            <div className="field-grid-2">
+              <div className="field-row">
+                <label htmlFor="new-session-snapshot">2. Base Iceberg snapshot (locked)</label>
+                <select
+                  id="new-session-snapshot"
+                  className="select mono"
+                  value={newSnapshotId}
+                  onChange={(e) => setNewSnapshotId(e.target.value)}
+                  disabled={!selectedNewModel || selectedNewModel.snapshots.length === 0}
+                >
+                  {(selectedNewModel?.snapshots ?? []).map((s, idx) => (
+                    <option key={s.snapshot_id} value={s.snapshot_id}>
+                      {idx === 0 ? "Latest" : `v-${idx}`} · snap {s.snapshot_id.slice(-8)} ·{" "}
+                      {s.row_count.toLocaleString()} rows
+                    </option>
+                  ))}
+                </select>
               </div>
+              <div className="field-row">
+                <label htmlFor="new-session-persona">3. Modeller persona (locked)</label>
+                <select
+                  id="new-session-persona"
+                  className="select"
+                  value={newPersona}
+                  onChange={(e) => setNewPersona(e.target.value as PersonaType)}
+                >
+                  <option value="risk">Risk Modeller (Credit / MRM)</option>
+                  <option value="finance">Finance Modeller (PPNR / FP&amp;A / Treasury)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="wb-lock-notice">
+              <Lock size={12} strokeWidth={2} aria-hidden="true" />
+              <span>
+                {newPersona === "finance"
+                  ? "Finance persona opens a P&L Statement-first grid with inline top-down breakback and ALCO/CFO governance."
+                  : "Risk persona opens Curve Studio first for parameter shocks, recursion, and SR 11-7 attribution."}
+              </span>
             </div>
 
             <div className="field-grid-2">
               <div className="field-row">
-                <label htmlFor="new-session-name">3. Adjustment session name</label>
+                <label htmlFor="new-session-name">4. Adjustment session name</label>
                 <input
                   id="new-session-name"
                   className="input"

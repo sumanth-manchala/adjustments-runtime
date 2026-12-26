@@ -25,6 +25,7 @@ class CreLossModel(AdjustmentModel):
     iceberg_table = "ccar.cre_stress_base"
     primary_metric = "expected_loss"
     version = "2026.Q4"
+    default_persona = "risk"
 
     def describe(self) -> pa.Schema:
         return pa.schema([
@@ -55,10 +56,23 @@ class CreLossModel(AdjustmentModel):
                 min_val=-200.0, max_val=200.0,
             ),
             # Computed output metrics
-            tag_field("ead", pa.float64(), role="output_metric", label="Exposure at Default ($M)", unit="usd", agg="sum"),
-            tag_field("default_ead", pa.float64(), role="output_metric", label="Defaulted EAD ($M)", unit="usd", agg="sum"),
-            tag_field("expected_loss", pa.float64(), role="output_metric", label="Expected Loss ($M)", unit="usd", agg="sum"),
-            tag_field("rwa_impact", pa.float64(), role="output_metric", label="RWA Impact ($M)", unit="usd", agg="sum"),
+            tag_field(
+                "ead", pa.float64(), role="output_metric", label="Exposure at Default ($M)",
+                unit="usd", agg="sum", statement_group="Exposure", statement_order=1,
+            ),
+            tag_field(
+                "default_ead", pa.float64(), role="output_metric", label="Defaulted EAD ($M)",
+                unit="usd", agg="sum", statement_group="Exposure", statement_order=2,
+            ),
+            tag_field(
+                "expected_loss", pa.float64(), role="output_metric", label="Expected Loss ($M)",
+                unit="usd", agg="sum", statement_group="Credit Losses", statement_order=3,
+                overlay_input="loss_overlay",
+            ),
+            tag_field(
+                "rwa_impact", pa.float64(), role="output_metric", label="RWA Impact ($M)",
+                unit="usd", agg="sum", statement_group="Summary", statement_order=4,
+            ),
             tag_field("el_weight", pa.float64(), role="internal", label="Base EL Weight"),
         ])
 

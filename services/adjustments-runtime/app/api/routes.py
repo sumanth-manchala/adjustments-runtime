@@ -10,6 +10,8 @@ from typing import Any
 import pyarrow as pa
 from fastapi import APIRouter, HTTPException, Request, Response
 
+from adjust_sdk import PersonaType
+
 from app.api.schemas import (
     AttributionRequest,
     AttributionResponse,
@@ -42,6 +44,22 @@ def _arrow_ipc_response(table: pa.Table) -> Response:
         media_type="application/vnd.apache.arrow.stream",
         headers={"X-Arrow-Row-Count": str(table.num_rows)},
     )
+
+
+def _normalize_persona(raw: str | None, default: PersonaType = "risk") -> PersonaType:
+    if raw in ("risk", "finance"):
+        return raw
+    return default
+
+
+def _parse_json_dict(raw: str | None) -> dict[str, Any]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except json.JSONDecodeError:
+        return {}
 
 
 def _get_session_or_404(request: Request, session_id: str) -> SessionRecord:
@@ -87,6 +105,7 @@ def list_models(request: Request) -> list[ModelInfo]:
                 iceberg_table=m.iceberg_table,
                 primary_metric=m.primary_metric,
                 version=m.version,
+                default_persona=_normalize_persona(getattr(m, "default_persona", "risk")),
                 snapshots=snaps,
             )
         )
@@ -120,12 +139,17 @@ def create_session(request: Request, body: CreateSessionRequest) -> SessionRespo
 
     status = worker.ensure_worker(model.model_id, target_snap)
     session_id = uuid.uuid4().hex[:16]
+    resolved_persona = _normalize_persona(
+        body.persona,
+        default=_normalize_persona(getattr(model, "default_persona", "risk")),
+    )
 
     with SessionLocal() as db:
         rec = SessionRecord(
             id=session_id,
             model_id=model.model_id,
             snapshot_id=target_snap,
+            persona=resolved_persona,
             status=status.state,
             status_detail=status.detail,
             row_count=status.row_count,
@@ -139,6 +163,7 @@ def create_session(request: Request, body: CreateSessionRequest) -> SessionRespo
                 payload_json=json.dumps({
                     "model_id": model.model_id,
                     "snapshot_id": str(target_snap),
+                    "persona": resolved_persona,
                     "status": status.state,
                 }),
             )
@@ -149,6 +174,7 @@ def create_session(request: Request, body: CreateSessionRequest) -> SessionRespo
         session_id=session_id,
         model_id=model.model_id,
         snapshot_id=str(target_snap),
+        persona=resolved_persona,
         status=status.state,
         status_detail=status.detail,
         row_count=status.row_count,
@@ -176,6 +202,7 @@ def get_session_status(request: Request, session_id: str) -> SessionResponse:
         session_id=rec.id,
         model_id=rec.model_id,
         snapshot_id=str(rec.snapshot_id),
+        persona=_normalize_persona(rec.persona),
         status=status.state,
         status_detail=status.detail,
         row_count=status.row_count,
@@ -306,6 +333,8 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
 
     commit_id = uuid.uuid4().hex[:16]
     rules_payload = [r.model_dump() for r in body.rules]
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
+    governance_payload = body.governance_metadata or {}
 
     with SessionLocal() as db:
         adj_rec = AdjustmentSetRecord(
@@ -313,12 +342,14 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
             session_id=rec.id,
             model_id=rec.model_id,
             snapshot_id=int(rec.snapshot_id),
+            persona=resolved_persona,
             name=body.name,
             rationale=body.rationale,
             created_by=body.created_by,
             rules_json=json.dumps(rules_payload),
             stack_hash=eval_res.stack_hash,
             summary_json=json.dumps(summary),
+            governance_json=json.dumps(governance_payload),
         )
         db.add(adj_rec)
         db.add(
@@ -329,9 +360,11 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
                 payload_json=json.dumps({
                     "commit_id": commit_id,
                     "name": body.name,
+                    "persona": resolved_persona,
                     "snapshot_id": str(rec.snapshot_id),
                     "stack_hash": eval_res.stack_hash,
                     "summary": summary,
+                    "governance_metadata": governance_payload,
                 }),
             )
         )
@@ -343,12 +376,14 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
         session_id=adj_rec.session_id,
         model_id=adj_rec.model_id,
         snapshot_id=str(adj_rec.snapshot_id),
+        persona=_normalize_persona(adj_rec.persona),
         name=adj_rec.name,
         rationale=adj_rec.rationale,
         created_by=adj_rec.created_by,
         stack_hash=adj_rec.stack_hash,
         rules=body.rules,
         summary=summary,
+        governance_metadata=governance_payload,
         created_at=adj_rec.created_at,
     )
 
@@ -379,6 +414,8 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
         "rule_count": len([r for r in body.rules if r.enabled]),
     }
     rules_payload = [r.model_dump() for r in body.rules]
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
+    governance_payload = body.governance_metadata or {}
 
     with SessionLocal() as db:
         draft: DraftRecord | None = None
@@ -390,24 +427,28 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
                 session_id=rec.id,
                 model_id=rec.model_id,
                 snapshot_id=int(rec.snapshot_id),
+                persona=resolved_persona,
                 name=body.name,
                 notes=body.notes,
                 updated_by=body.updated_by,
                 rules_json=json.dumps(rules_payload),
                 stack_hash=eval_res.stack_hash,
                 summary_json=json.dumps(summary),
+                governance_json=json.dumps(governance_payload),
             )
             db.add(draft)
             event_type = "DRAFT_CREATED"
         else:
             draft.session_id = rec.id
             draft.snapshot_id = int(rec.snapshot_id)
+            draft.persona = resolved_persona
             draft.name = body.name
             draft.notes = body.notes
             draft.updated_by = body.updated_by
             draft.rules_json = json.dumps(rules_payload)
             draft.stack_hash = eval_res.stack_hash
             draft.summary_json = json.dumps(summary)
+            draft.governance_json = json.dumps(governance_payload)
             draft.updated_at = utc_now()
             event_type = "DRAFT_UPDATED"
 
@@ -419,6 +460,7 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
                 payload_json=json.dumps({
                     "draft_id": draft.id,
                     "name": draft.name,
+                    "persona": resolved_persona,
                     "snapshot_id": str(rec.snapshot_id),
                     "stack_hash": eval_res.stack_hash,
                 }),
@@ -432,12 +474,14 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
         session_id=draft.session_id,
         model_id=draft.model_id,
         snapshot_id=str(draft.snapshot_id),
+        persona=_normalize_persona(draft.persona),
         name=draft.name,
         notes=draft.notes,
         updated_by=draft.updated_by,
         stack_hash=draft.stack_hash,
         rules=body.rules,
         summary=summary,
+        governance_metadata=governance_payload,
         created_at=draft.created_at,
         updated_at=draft.updated_at,
     )
@@ -459,12 +503,14 @@ def list_all_drafts(request: Request) -> list[DraftResponse]:
                 session_id=r.session_id,
                 model_id=r.model_id,
                 snapshot_id=str(r.snapshot_id),
+                persona=_normalize_persona(r.persona),
                 name=r.name,
                 notes=r.notes,
                 updated_by=r.updated_by,
                 stack_hash=r.stack_hash,
                 rules=json.loads(r.rules_json),
                 summary=json.loads(r.summary_json),
+                governance_metadata=_parse_json_dict(r.governance_json),
                 created_at=r.created_at,
                 updated_at=r.updated_at,
             )
@@ -489,12 +535,14 @@ def list_model_drafts(request: Request, model_id: str) -> list[DraftResponse]:
                 session_id=r.session_id,
                 model_id=r.model_id,
                 snapshot_id=str(r.snapshot_id),
+                persona=_normalize_persona(r.persona),
                 name=r.name,
                 notes=r.notes,
                 updated_by=r.updated_by,
                 stack_hash=r.stack_hash,
                 rules=json.loads(r.rules_json),
                 summary=json.loads(r.summary_json),
+                governance_metadata=_parse_json_dict(r.governance_json),
                 created_at=r.created_at,
                 updated_at=r.updated_at,
             )
@@ -530,12 +578,14 @@ def list_all_commits(request: Request) -> list[CommitResponse]:
                 session_id=r.session_id,
                 model_id=r.model_id,
                 snapshot_id=str(r.snapshot_id),
+                persona=_normalize_persona(r.persona),
                 name=r.name,
                 rationale=r.rationale,
                 created_by=r.created_by,
                 stack_hash=r.stack_hash,
                 rules=json.loads(r.rules_json),
                 summary=json.loads(r.summary_json),
+                governance_metadata=_parse_json_dict(r.governance_json),
                 created_at=r.created_at,
             )
             for r in rows
@@ -559,12 +609,14 @@ def list_model_commits(request: Request, model_id: str) -> list[CommitResponse]:
                 session_id=r.session_id,
                 model_id=r.model_id,
                 snapshot_id=str(r.snapshot_id),
+                persona=_normalize_persona(r.persona),
                 name=r.name,
                 rationale=r.rationale,
                 created_by=r.created_by,
                 stack_hash=r.stack_hash,
                 rules=json.loads(r.rules_json),
                 summary=json.loads(r.summary_json),
+                governance_metadata=_parse_json_dict(r.governance_json),
                 created_at=r.created_at,
             )
             for r in rows
@@ -622,11 +674,15 @@ def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest
         "rule_count": len([r for r in body.rules if r.enabled]),
     }
 
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
+    governance_payload = body.governance_metadata or {}
+
     audit_manifest = {
         "session_id": rec.id,
         "model_id": rec.model_id,
         "model_version": model.version,
         "snapshot_id": str(rec.snapshot_id),
+        "persona": resolved_persona,
         "stack_hash": eval_res.stack_hash,
         "target_metric": metric,
         "exported_at": utc_now().isoformat(),
@@ -634,6 +690,7 @@ def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest
         "name": body.name,
         "rationale": body.rationale,
         "filters": body.filters,
+        "governance_metadata": governance_payload,
         "summary": summary,
     }
 

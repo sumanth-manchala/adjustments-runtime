@@ -28,6 +28,7 @@ class PpnrModel(AdjustmentModel):
     iceberg_table = "ccar.ppnr_base"
     primary_metric = "ppnr"
     version = "2026.Q4"
+    default_persona = "finance"
 
     def describe(self) -> pa.Schema:
         return pa.schema([
@@ -60,28 +61,34 @@ class PpnrModel(AdjustmentModel):
             ),
             # Output metrics (earnings side: higher NII/Fees/PPNR = favorable)
             tag_field(
-                "earning_assets", pa.float64(), role="output_metric", label="Earning Assets ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
-            ),
-            tag_field(
-                "deposit_balance", pa.float64(), role="output_metric", label="Deposits ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
-            ),
-            tag_field(
                 "nii", pa.float64(), role="output_metric", label="Net Interest Income ($M)",
                 unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Revenue", statement_order=1,
             ),
             tag_field(
                 "non_interest_income", pa.float64(), role="output_metric", label="Non-Interest Income ($M)",
                 unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Revenue", statement_order=2,
             ),
             tag_field(
                 "non_interest_expense", pa.float64(), role="output_metric", label="Non-Interest Expense ($M)",
                 unit="usd", agg="sum", polarity="higher_is_worse",
+                statement_group="Expense", statement_order=3, overlay_input="opex_overlay",
             ),
             tag_field(
                 "ppnr", pa.float64(), role="output_metric", label="PPNR ($M)",
                 unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Summary", statement_order=4,
+            ),
+            tag_field(
+                "earning_assets", pa.float64(), role="output_metric", label="Earning Assets ($M)",
+                unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Balance Sheet", statement_order=5,
+            ),
+            tag_field(
+                "deposit_balance", pa.float64(), role="output_metric", label="Deposits ($M)",
+                unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Balance Sheet", statement_order=6,
             ),
             # Internal helper columns preserved for exact weighting & pro-rata allocation
             tag_field("base_fee_income", pa.float64(), role="internal", label="Base Fee Income"),
