@@ -636,6 +636,7 @@ export function CurveEditor({
           <textarea
             className="textarea mono vector-paste-input"
             rows={2}
+            aria-label={`Paste ${inputMeta?.label ?? "curve"} values across ${points.length} periods`}
             placeholder={
               unit === "pct"
                 ? "e.g. 3.5%, 4.1%, 4.8%, 5.2% (tab, comma, space, or newline separated)"
@@ -792,6 +793,8 @@ export function CurveEditor({
                   role="slider"
                   aria-label={`${scopeLabel} ${inputMeta?.label ?? "input"} ${pt.label}${locked ? " (locked)" : ""}`}
                   aria-disabled={locked}
+                  aria-valuemin={Number((inputMeta?.min_val ?? yMin).toFixed(4))}
+                  aria-valuemax={Number((inputMeta?.max_val ?? yMax).toFixed(4))}
                   aria-valuenow={Number(val.toFixed(4))}
                   aria-valuetext={formatMetric(val, unit)}
                   onPointerDown={(e) => handlePointerDown(e, i)}
@@ -929,6 +932,7 @@ export function CurveEditor({
           <span className="ctrl-label">Shift</span>
           <input
             type="range"
+            aria-label={`Parallel shift ${inputMeta?.label ?? "curve"}`}
             min={isOverlay ? -30 : -150}
             max={isOverlay ? 50 : 250}
             step={isOverlay ? 5 : 10}

@@ -274,28 +274,45 @@ export function RulesSidebar({
   };
 
   return (
-    <aside className="inspector-rail">
-      <div className="inspector-tabs" role="tablist">
+    <aside className="inspector-rail" aria-label="Adjustment layers and precision form">
+      <div className="inspector-tabs" role="tablist" aria-label="Inspector views">
         <button
           type="button"
+          id="inspector-tab-diffs"
           role="tab"
+          aria-selected={tab === "diffs"}
+          aria-controls="inspector-panel-diffs"
           className={`inspector-tab ${tab === "diffs" ? "active" : ""}`}
           onClick={() => setTab("diffs")}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowRight") setTab("form");
+          }}
         >
           Captured diffs ({rules.length})
         </button>
         <button
           type="button"
+          id="inspector-tab-form"
           role="tab"
+          aria-selected={tab === "form"}
+          aria-controls="inspector-panel-form"
           className={`inspector-tab ${tab === "form" ? "active" : ""}`}
           onClick={() => setTab("form")}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") setTab("diffs");
+          }}
         >
           Precision form
         </button>
       </div>
 
       {tab === "diffs" ? (
-        <div className="inspector-body">
+        <div
+          id="inspector-panel-diffs"
+          role="tabpanel"
+          aria-labelledby="inspector-tab-diffs"
+          className="inspector-body"
+        >
           <div className="stack-header">
             <span className="inspector-heading">Layer stack</span>
             {rules.length > 0 && (
@@ -348,34 +365,46 @@ export function RulesSidebar({
                     {r.rationale && <div className="rule-rationale">{r.rationale}</div>}
                     <div className="rule-actions">
                       <button
+                        type="button"
                         className="icon-btn"
                         onClick={() => onToggleRule(r.id)}
                         title={r.enabled ? "Mute layer" : "Enable layer"}
+                        aria-label={r.enabled ? `Mute layer ${r.name}` : `Enable layer ${r.name}`}
                       >
-                        {r.enabled ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
+                        {r.enabled ? (
+                          <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                        ) : (
+                          <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
+                        )}
                       </button>
                       <button
+                        type="button"
                         className="icon-btn"
                         onClick={() => onMoveRule(r.id, -1)}
                         disabled={idx === 0}
                         title="Move up"
+                        aria-label={`Move layer ${r.name} up`}
                       >
-                        <ArrowUp size={14} strokeWidth={1.75} />
+                        <ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                       <button
+                        type="button"
                         className="icon-btn"
                         onClick={() => onMoveRule(r.id, 1)}
                         disabled={idx === rules.length - 1}
                         title="Move down"
+                        aria-label={`Move layer ${r.name} down`}
                       >
-                        <ArrowDown size={14} strokeWidth={1.75} />
+                        <ArrowDown size={14} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                       <button
+                        type="button"
                         className="icon-btn danger"
                         onClick={() => onDeleteRule(r.id)}
                         title="Revert layer"
+                        aria-label={`Revert layer ${r.name}`}
                       >
-                        <Trash2 size={14} strokeWidth={1.75} />
+                        <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
@@ -385,13 +414,19 @@ export function RulesSidebar({
           )}
         </div>
       ) : (
-        <div className="inspector-body">
+        <div
+          id="inspector-panel-form"
+          role="tabpanel"
+          aria-labelledby="inspector-tab-form"
+          className="inspector-body"
+        >
           <div className="inspector-heading">Precision form</div>
           <p className="inspector-hint">Keyboard-accessible parity with the curve editor.</p>
           <form className="rule-form" onSubmit={handleCreate}>
             <div className="field-row">
-              <label>Editable metric</label>
+              <label htmlFor="pf-metric">Editable metric</label>
               <select
+                id="pf-metric"
                 className="select"
                 value={targetMetric}
                 onChange={(e) => setTargetMetric(e.target.value)}
@@ -406,8 +441,9 @@ export function RulesSidebar({
 
             <div className="field-grid-2">
               <div className="field-row">
-                <label>Operation</label>
+                <label htmlFor="pf-operation">Operation</label>
                 <select
+                  id="pf-operation"
                   className="select"
                   value={operation}
                   onChange={(e) => setOperation(e.target.value as OperationType)}
@@ -419,7 +455,7 @@ export function RulesSidebar({
               </div>
               <div className="field-row">
                 <div className="field-label-row">
-                  <label>Value</label>
+                  <label htmlFor="pf-value">Value</label>
                   {(operation === "override" || operation === "add") && boundsHintText && (
                     <span className="bounds-hint mono" title="Economic bounds for selected metric">
                       {boundsHintText}
@@ -427,6 +463,7 @@ export function RulesSidebar({
                   )}
                 </div>
                 <input
+                  id="pf-value"
                   className="input mono"
                   type="number"
                   step="any"
@@ -434,7 +471,7 @@ export function RulesSidebar({
                   onChange={(e) => setValue(e.target.value)}
                 />
                 {overrideOutOfBounds && (
-                  <span className="bounds-warn">
+                  <span className="bounds-warn" role="alert">
                     Outside bounds — clamps to {formatBoundValue(clampedOverrideVal, selectedMetricMeta?.unit)}
                   </span>
                 )}
@@ -443,8 +480,9 @@ export function RulesSidebar({
 
             {operation === "add" && (
               <div className="field-row">
-                <label>Allocation</label>
+                <label htmlFor="pf-allocation">Allocation</label>
                 <select
+                  id="pf-allocation"
                   className="select"
                   value={allocation}
                   onChange={(e) => setAllocation(e.target.value as AllocationType)}
@@ -459,8 +497,9 @@ export function RulesSidebar({
 
             {operation === "add" && allocation === "weight_col" && (
               <div className="field-row">
-                <label>Weight column</label>
+                <label htmlFor="pf-weight-col">Weight column</label>
                 <select
+                  id="pf-weight-col"
                   className="select"
                   value={weightCol}
                   onChange={(e) => setWeightCol(e.target.value)}
@@ -481,8 +520,9 @@ export function RulesSidebar({
 
             <div className="field-grid-2">
               <div className="field-row">
-                <label>Slice dimension</label>
+                <label htmlFor="pf-slice-dim">Slice dimension</label>
                 <select
+                  id="pf-slice-dim"
                   className="select"
                   value={filterDim}
                   onChange={(e) => {
@@ -498,8 +538,9 @@ export function RulesSidebar({
                 </select>
               </div>
               <div className="field-row">
-                <label>Value</label>
+                <label htmlFor="pf-slice-val">Slice value</label>
                 <select
+                  id="pf-slice-val"
                   className="select"
                   value={filterVal}
                   onChange={(e) => setFilterVal(e.target.value)}
@@ -516,8 +557,13 @@ export function RulesSidebar({
 
             <div className="field-grid-2">
               <div className="field-row">
-                <label>From {activeTimeAxis}</label>
-                <select className="select" value={pStart} onChange={(e) => setPStart(e.target.value)}>
+                <label htmlFor="pf-from-period">From {activeTimeAxis}</label>
+                <select
+                  id="pf-from-period"
+                  className="select"
+                  value={pStart}
+                  onChange={(e) => setPStart(e.target.value)}
+                >
                   <option value="__ALL__">All</option>
                   {periodVals.map((p) => (
                     <option key={String(p)} value={String(p)}>
@@ -527,8 +573,13 @@ export function RulesSidebar({
                 </select>
               </div>
               <div className="field-row">
-                <label>To {activeTimeAxis}</label>
-                <select className="select" value={pEnd} onChange={(e) => setPEnd(e.target.value)}>
+                <label htmlFor="pf-to-period">To {activeTimeAxis}</label>
+                <select
+                  id="pf-to-period"
+                  className="select"
+                  value={pEnd}
+                  onChange={(e) => setPEnd(e.target.value)}
+                >
                   <option value="__ALL__">All</option>
                   {periodVals.map((p) => (
                     <option key={String(p)} value={String(p)}>
@@ -542,7 +593,7 @@ export function RulesSidebar({
             {periodVals.length > 0 && (
               <div className="field-row">
                 <div className="field-label-row">
-                  <label>Hold / lock periods</label>
+                  <span className="ctrl-label">Hold / lock periods</span>
                   {lockedPeriods.length > 0 && (
                     <button
                       type="button"
@@ -564,7 +615,7 @@ export function RulesSidebar({
                         aria-pressed={locked}
                         onClick={() => toggleLockPeriod(p)}
                       >
-                        {locked && <Lock size={10} strokeWidth={2} />}
+                        {locked && <Lock size={10} strokeWidth={2} aria-hidden="true" />}
                         <span>{formatPeriodLabel(p, activeTimeAxis)}</span>
                       </button>
                     );
@@ -574,8 +625,9 @@ export function RulesSidebar({
             )}
 
             <div className="field-row">
-              <label>Layer name</label>
+              <label htmlFor="pf-layer-name">Layer name</label>
               <input
+                id="pf-layer-name"
                 className="input"
                 placeholder="Optional label"
                 value={name}
@@ -584,8 +636,9 @@ export function RulesSidebar({
             </div>
 
             <div className="field-row">
-              <label>Rationale (SR 11-7)</label>
+              <label htmlFor="pf-rationale">Rationale (SR 11-7)</label>
               <input
+                id="pf-rationale"
                 className="input"
                 placeholder="Document driver"
                 value={rationale}
@@ -594,7 +647,7 @@ export function RulesSidebar({
             </div>
 
             <button type="submit" className="btn btn-primary full-width">
-              <Plus size={14} strokeWidth={1.75} /> Apply layer &amp; recalculate
+              <Plus size={14} strokeWidth={1.75} aria-hidden="true" /> Apply layer &amp; recalculate
             </button>
           </form>
         </div>

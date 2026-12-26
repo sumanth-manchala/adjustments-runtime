@@ -70,8 +70,8 @@ export function TopBar({
   return (
     <header className="topbar">
       <div className="topbar-left">
-        <div className="topbar-title">{activeModelName || "Curve Studio"}</div>
-        {renderStatus()}
+        <h1 className="topbar-title">{activeModelName || "Curve Studio"}</h1>
+        <span aria-live="polite">{renderStatus()}</span>
         {evalLatencyMs !== null && (
           <span className="latency-pill mono">
             {cacheHit ? "Cached" : "Evaluated"} {evalLatencyMs.toFixed(1)} ms
@@ -81,22 +81,48 @@ export function TopBar({
 
       <div className="topbar-right">
         <div className="toolbar-icons">
-          <button className="icon-btn" onClick={onUndo} disabled={!canUndo} title="Undo">
-            <Undo2 size={14} strokeWidth={1.75} />
-          </button>
-          <button className="icon-btn" onClick={onRedo} disabled={!canRedo} title="Redo">
-            <Redo2 size={14} strokeWidth={1.75} />
-          </button>
-          <button className="icon-btn" onClick={onReset} disabled={ruleCount === 0} title="Reset adjustments">
-            <RotateCcw size={14} strokeWidth={1.75} />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onUndo}
+            disabled={!canUndo}
+            title="Undo"
+            aria-label="Undo last adjustment"
+          >
+            <Undo2 size={14} strokeWidth={1.75} aria-hidden="true" />
           </button>
           <button
+            type="button"
+            className="icon-btn"
+            onClick={onRedo}
+            disabled={!canRedo}
+            title="Redo"
+            aria-label="Redo adjustment"
+          >
+            <Redo2 size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onReset}
+            disabled={ruleCount === 0}
+            title="Reset adjustments"
+            aria-label="Reset all adjustments"
+          >
+            <RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             className="icon-btn"
             onClick={onToggleTheme}
             title={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
-            aria-label="Toggle theme"
+            aria-label={theme === "light" ? "Switch to dark theme" : "Switch to light theme"}
           >
-            {theme === "light" ? <Moon size={14} strokeWidth={1.75} /> : <Sun size={14} strokeWidth={1.75} />}
+            {theme === "light" ? (
+              <Moon size={14} strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <Sun size={14} strokeWidth={1.75} aria-hidden="true" />
+            )}
           </button>
         </div>
         {onOpenCompare && (

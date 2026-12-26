@@ -162,9 +162,14 @@ export function ChartsPanel({
     });
 
     const unitSuffix = metricMeta.unit === "pct" ? "%" : metricMeta.unit === "usd" ? "M" : "";
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     chart.setOption(
       {
+        aria: { enabled: true },
+        animation: !reducedMotion,
         backgroundColor: "transparent",
         tooltip: {
           trigger: "axis",
@@ -280,9 +285,14 @@ export function ChartsPanel({
 
     const denseWf = attributionSteps.length > 5;
     const veryDenseWf = attributionSteps.length > 6;
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     chart.setOption(
       {
+        aria: { enabled: true },
+        animation: !reducedMotion,
         backgroundColor: "transparent",
         tooltip: {
           trigger: "axis",

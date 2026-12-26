@@ -10,6 +10,7 @@ import type {
   DraftResponse,
   SessionResponse,
 } from "./api/types";
+import { AccessibleModal } from "./components/AccessibleModal";
 import { ChartsPanel } from "./components/ChartsPanel";
 import { CurveEditor } from "./components/CurveEditor";
 import { FilterBar } from "./components/FilterBar";
@@ -587,6 +588,9 @@ export default function App() {
 
   return (
     <div className="app-frame">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       {/* Left Navigation Rail (Stageshow Sidebar App Anatomy) */}
       <nav className="nav-rail" aria-label="Models and scenarios">
         <div className="wordmark">
@@ -600,8 +604,10 @@ export default function App() {
           <div className="rail-label">Models</div>
           {models.map((m) => (
             <button
+              type="button"
               key={m.model_id}
               className={`rail-item ${m.model_id === selectedModelId ? "active" : ""}`}
+              aria-current={m.model_id === selectedModelId ? "true" : undefined}
               onClick={() => handleSelectModel(m.model_id)}
             >
               <span className="rail-item-title">{m.display_name}</span>
@@ -637,11 +643,13 @@ export default function App() {
                 const active = (filters[scenarioAxis.name] ?? []).includes(val);
                 return (
                   <button
+                    type="button"
                     key={String(val)}
                     className={`scenario-row ${active ? "active" : ""}`}
+                    aria-pressed={active}
                     onClick={() => handleFilterChange(scenarioAxis.name, String(val))}
                   >
-                    <span className="scenario-dot" />
+                    <span className="scenario-dot" aria-hidden="true" />
                     <span>{String(val)}</span>
                   </button>
                 );
@@ -651,19 +659,19 @@ export default function App() {
         )}
 
         <div className="rail-footer">
-          <button className="rail-link" onClick={() => setHistoryOpen(true)}>
-            <History size={14} strokeWidth={1.75} />
+          <button type="button" className="rail-link" onClick={() => setHistoryOpen(true)}>
+            <History size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>Drafts &amp; history</span>
           </button>
-          <button className="rail-link" onClick={() => setDemoOpen(true)}>
-            <Play size={14} strokeWidth={1.75} />
+          <button type="button" className="rail-link" onClick={() => setDemoOpen(true)}>
+            <Play size={14} strokeWidth={1.75} aria-hidden="true" />
             <span>Watch walkthrough</span>
           </button>
         </div>
       </nav>
 
       {/* Center Primary Surface */}
-      <main className="main-surface">
+      <main id="main-content" className="main-surface" tabIndex={-1}>
         <TopBar
           activeModelName={currentModel?.display_name ?? "Curve Studio"}
           session={sessionQ.data ?? null}
@@ -685,10 +693,15 @@ export default function App() {
         />
 
         {errorBanner && (
-          <div className="error-banner">
+          <div className="error-banner" role="alert" aria-live="assertive">
             <span>{errorBanner}</span>
-            <button className="icon-btn" onClick={() => setErrorBanner(null)}>
-              <X size={14} />
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setErrorBanner(null)}
+              aria-label="Dismiss error"
+            >
+              <X size={14} aria-hidden="true" />
             </button>
           </div>
         )}
@@ -843,348 +856,418 @@ export default function App() {
 
       {/* Review & Publish Modal */}
       {publishOpen && (
-        <div className="modal-backdrop" onClick={() => setPublishOpen(false)}>
-          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span>Review &amp; publish package (SR 11-7)</span>
-              <button className="icon-btn" onClick={() => setPublishOpen(false)} aria-label="Close">
-                <X size={15} strokeWidth={1.75} />
-              </button>
-            </div>
-            <form onSubmit={handlePublishCommit} className="modal-body">
-              <div className="field-grid-2">
-                <div className="field-row">
-                  <label>Package name</label>
-                  <input
-                    className="input"
-                    required
-                    placeholder="e.g., CCAR 2026 Q4 Overlays"
-                    value={pkgName}
-                    onChange={(e) => setPkgName(e.target.value)}
-                  />
-                </div>
-                <div className="field-row">
-                  <label>Reviewer / modeler</label>
-                  <input
-                    className="input"
-                    value={pkgUser}
-                    onChange={(e) => setPkgUser(e.target.value)}
-                  />
-                </div>
-              </div>
+        <AccessibleModal
+          titleId="publish-modal-title"
+          onClose={() => setPublishOpen(false)}
+          className="modal modal-wide"
+        >
+          <div className="modal-header">
+            <h2 id="publish-modal-title" className="modal-title-heading">
+              Review &amp; publish package (SR 11-7)
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setPublishOpen(false)}
+              aria-label="Close review and publish dialog"
+            >
+              <X size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <form onSubmit={handlePublishCommit} className="modal-body">
+            <div className="field-grid-2">
               <div className="field-row">
-                <label>Executive rationale &amp; sunset plan</label>
-                <textarea
-                  className="textarea"
-                  rows={2}
-                  placeholder="Document rationale, model limitation addressed, double-counting check..."
-                  value={pkgNotes}
-                  onChange={(e) => setPkgNotes(e.target.value)}
+                <label htmlFor="pkg-name-input">Package name</label>
+                <input
+                  id="pkg-name-input"
+                  className="input"
+                  required
+                  placeholder="e.g., CCAR 2026 Q4 Overlays"
+                  value={pkgName}
+                  onChange={(e) => setPkgName(e.target.value)}
                 />
               </div>
-              <div className="review-rules">
-                {activeRuleCount === 0 ? (
-                  <div className="empty-state">No active adjustments — saving records baseline parity.</div>
+              <div className="field-row">
+                <label htmlFor="pkg-user-input">Reviewer / modeler</label>
+                <input
+                  id="pkg-user-input"
+                  className="input"
+                  value={pkgUser}
+                  onChange={(e) => setPkgUser(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="field-row">
+              <label htmlFor="pkg-notes-input">Executive rationale &amp; sunset plan</label>
+              <textarea
+                id="pkg-notes-input"
+                className="textarea"
+                rows={2}
+                placeholder="Document rationale, model limitation addressed, double-counting check..."
+                value={pkgNotes}
+                onChange={(e) => setPkgNotes(e.target.value)}
+              />
+            </div>
+            <div className="review-rules">
+              {activeRuleCount === 0 ? (
+                <div className="empty-state">No active adjustments — saving records baseline parity.</div>
+              ) : (
+                rules
+                  .filter((r) => r.enabled)
+                  .map((r, i) => (
+                    <div key={r.id} className="review-rule-row">
+                      <span>
+                        <strong>#{i + 1}</strong> {r.name}
+                      </span>
+                      <span className="chip mono">
+                        {r.target_metric} · {r.operation} {r.value}
+                      </span>
+                    </div>
+                  ))
+              )}
+            </div>
+            <div className="commit-summary mono">
+              Snapshot: {selectedSnapshotId} · Active rules: {activeRuleCount} · Base:{" "}
+              {formatMetric(kpiBase, metricMeta?.unit)} → Adjusted: {formatMetric(kpiFinal, metricMeta?.unit)} (
+              {formatMetric(kpiDelta, metricMeta?.unit, true)})
+            </div>
+            <div className="modal-footer modal-footer-split">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleExportPack}
+                disabled={exportingPack || !isReady}
+              >
+                {exportingPack ? (
+                  <Loader2 size={13} className="spin" aria-hidden="true" />
                 ) : (
-                  rules
-                    .filter((r) => r.enabled)
-                    .map((r, i) => (
-                      <div key={r.id} className="review-rule-row">
-                        <span>
-                          <strong>#{i + 1}</strong> {r.name}
-                        </span>
-                        <span className="chip mono">
-                          {r.target_metric} · {r.operation} {r.value}
-                        </span>
-                      </div>
-                    ))
+                  <Download size={13} strokeWidth={1.75} aria-hidden="true" />
                 )}
-              </div>
-              <div className="commit-summary mono">
-                Snapshot: {selectedSnapshotId} · Active rules: {activeRuleCount} · Base:{" "}
-                {formatMetric(kpiBase, metricMeta?.unit)} → Adjusted: {formatMetric(kpiFinal, metricMeta?.unit)} (
-                {formatMetric(kpiDelta, metricMeta?.unit, true)})
-              </div>
-              <div className="modal-footer modal-footer-split">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={handleExportPack}
-                  disabled={exportingPack || !isReady}
-                >
-                  {exportingPack ? <Loader2 size={13} className="spin" /> : <Download size={13} strokeWidth={1.75} />}
-                  <span>{exportingPack ? "Exporting…" : "Export SR 11-7 pack (.zip)"}</span>
+                <span>{exportingPack ? "Exporting…" : "Export SR 11-7 pack (.zip)"}</span>
+              </button>
+              <div className="modal-footer-right">
+                <button type="button" className="btn btn-secondary" onClick={() => setPublishOpen(false)}>
+                  Cancel
                 </button>
-                <div className="modal-footer-right">
-                  <button type="button" className="btn btn-secondary" onClick={() => setPublishOpen(false)}>
-                    Cancel
-                  </button>
-                  <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
-                    Save draft
-                  </button>
-                  <button type="submit" className="btn btn-primary">
-                    Publish immutable commit
-                  </button>
-                </div>
+                <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
+                  Save draft
+                </button>
+                <button type="submit" className="btn btn-primary">
+                  Publish immutable commit
+                </button>
               </div>
-            </form>
-          </div>
-        </div>
+            </div>
+          </form>
+        </AccessibleModal>
       )}
 
       {/* Drafts & Published History Modal */}
       {historyOpen && (
-        <div className="modal-backdrop" onClick={() => setHistoryOpen(false)}>
-          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span>Drafts &amp; published history · {selectedModelId}</span>
-              <button className="icon-btn" onClick={() => setHistoryOpen(false)} aria-label="Close">
-                <X size={15} strokeWidth={1.75} />
-              </button>
-            </div>
-            <div className="modal-tabs">
-              <button
-                className={`inspector-tab ${historyTab === "drafts" ? "active" : ""}`}
-                onClick={() => setHistoryTab("drafts")}
-              >
-                Saved drafts ({(draftsQ.data ?? []).length})
-              </button>
-              <button
-                className={`inspector-tab ${historyTab === "commits" ? "active" : ""}`}
-                onClick={() => setHistoryTab("commits")}
-              >
-                Published commits ({(commitsQ.data ?? []).length})
-              </button>
-            </div>
-            <div className="modal-body history-list">
-              {historyTab === "drafts" ? (
-                (draftsQ.data ?? []).length === 0 ? (
-                  <div className="empty-state">No WIP drafts saved yet for this model.</div>
-                ) : (
-                  (draftsQ.data ?? []).map((d) => (
-                    <div key={d.id} className="history-card">
-                      <div className="history-top">
-                        <strong>{d.name}</strong>
-                        <span className="mono chip">Draft · {d.stack_hash}</span>
-                      </div>
-                      <div className="history-meta mono">
-                        {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · snap {d.snapshot_id.slice(-8)} ·{" "}
-                        {d.summary.rule_count} rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
-                      </div>
-                      {d.notes && <div className="rule-rationale">{d.notes}</div>}
-                      <div className="history-actions">
-                        <button
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            setRules(d.rules);
-                            setActiveDraftId(d.id);
-                            setPkgName(d.name);
-                            setPkgNotes(d.notes);
-                            setHistoryOpen(false);
-                            showToast(`Resumed draft "${d.name}".`);
-                          }}
-                        >
-                          Resume draft
-                        </button>
-                        <button className="icon-btn danger" onClick={() => handleDeleteDraft(d.id)} title="Delete draft">
-                          <Trash2 size={14} strokeWidth={1.75} />
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )
-              ) : (commitsQ.data ?? []).length === 0 ? (
-                <div className="empty-state">No published commits yet for this model.</div>
+        <AccessibleModal
+          titleId="history-modal-title"
+          onClose={() => setHistoryOpen(false)}
+          className="modal modal-wide"
+        >
+          <div className="modal-header">
+            <h2 id="history-modal-title" className="modal-title-heading">
+              Drafts &amp; published history · {selectedModelId}
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setHistoryOpen(false)}
+              aria-label="Close history dialog"
+            >
+              <X size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="modal-tabs" role="tablist" aria-label="History views">
+            <button
+              type="button"
+              id="history-tab-drafts"
+              role="tab"
+              aria-selected={historyTab === "drafts"}
+              aria-controls="history-tabpanel"
+              className={`inspector-tab ${historyTab === "drafts" ? "active" : ""}`}
+              onClick={() => setHistoryTab("drafts")}
+            >
+              Saved drafts ({(draftsQ.data ?? []).length})
+            </button>
+            <button
+              type="button"
+              id="history-tab-commits"
+              role="tab"
+              aria-selected={historyTab === "commits"}
+              aria-controls="history-tabpanel"
+              className={`inspector-tab ${historyTab === "commits" ? "active" : ""}`}
+              onClick={() => setHistoryTab("commits")}
+            >
+              Published commits ({(commitsQ.data ?? []).length})
+            </button>
+          </div>
+          <div
+            id="history-tabpanel"
+            role="tabpanel"
+            aria-labelledby={historyTab === "drafts" ? "history-tab-drafts" : "history-tab-commits"}
+            className="modal-body history-list"
+          >
+            {historyTab === "drafts" ? (
+              (draftsQ.data ?? []).length === 0 ? (
+                <div className="empty-state">No WIP drafts saved yet for this model.</div>
               ) : (
-                (commitsQ.data ?? []).map((c) => (
-                  <div key={c.id} className="history-card">
+                (draftsQ.data ?? []).map((d) => (
+                  <div key={d.id} className="history-card">
                     <div className="history-top">
-                      <strong>{c.name}</strong>
-                      <span className="mono chip">{c.stack_hash}</span>
+                      <strong>{d.name}</strong>
+                      <span className="mono chip">Draft · {d.stack_hash}</span>
                     </div>
                     <div className="history-meta mono">
-                      {c.created_by} · {new Date(c.created_at).toLocaleString()} · snap {c.snapshot_id.slice(-8)} ·{" "}
-                      {c.summary.rule_count} rules · Δ {formatMetric(c.summary.total_delta, metricMeta?.unit, true)}
+                      {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · snap {d.snapshot_id.slice(-8)} ·{" "}
+                      {d.summary.rule_count} rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
                     </div>
-                    {c.rationale && <div className="rule-rationale">{c.rationale}</div>}
+                    {d.notes && <div className="rule-rationale">{d.notes}</div>}
                     <div className="history-actions">
                       <button
+                        type="button"
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
-                          setRules(c.rules);
-                          setActiveDraftId(null);
+                          setRules(d.rules);
+                          setActiveDraftId(d.id);
+                          setPkgName(d.name);
+                          setPkgNotes(d.notes);
                           setHistoryOpen(false);
-                          showToast(`Loaded commit "${c.name}".`);
+                          showToast(`Resumed draft "${d.name}".`);
                         }}
                       >
-                        Load into sandbox
+                        Resume draft
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        onClick={() => handleDeleteDraft(d.id)}
+                        title="Delete draft"
+                        aria-label={`Delete draft ${d.name}`}
+                      >
+                        <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
                       </button>
                     </div>
                   </div>
                 ))
-              )}
-            </div>
+              )
+            ) : (commitsQ.data ?? []).length === 0 ? (
+              <div className="empty-state">No published commits yet for this model.</div>
+            ) : (
+              (commitsQ.data ?? []).map((c) => (
+                <div key={c.id} className="history-card">
+                  <div className="history-top">
+                    <strong>{c.name}</strong>
+                    <span className="mono chip">{c.stack_hash}</span>
+                  </div>
+                  <div className="history-meta mono">
+                    {c.created_by} · {new Date(c.created_at).toLocaleString()} · snap {c.snapshot_id.slice(-8)} ·{" "}
+                    {c.summary.rule_count} rules · Δ {formatMetric(c.summary.total_delta, metricMeta?.unit, true)}
+                  </div>
+                  {c.rationale && <div className="rule-rationale">{c.rationale}</div>}
+                  <div className="history-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        setRules(c.rules);
+                        setActiveDraftId(null);
+                        setHistoryOpen(false);
+                        showToast(`Loaded commit "${c.name}".`);
+                      }}
+                    >
+                      Load into sandbox
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
-        </div>
+        </AccessibleModal>
       )}
 
       {/* Compare Drafts & Commits Modal */}
       {compareOpen && (
-        <div className="modal-backdrop" onClick={() => setCompareOpen(false)}>
-          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <span className="modal-header-title">
-                <GitCompareArrows size={15} strokeWidth={1.75} />
-                <span>Compare scenarios · {currentModel?.display_name ?? selectedModelId}</span>
+        <AccessibleModal
+          titleId="compare-modal-title"
+          onClose={() => setCompareOpen(false)}
+          className="modal modal-wide"
+        >
+          <div className="modal-header">
+            <h2 id="compare-modal-title" className="modal-header-title modal-title-heading">
+              <GitCompareArrows size={15} strokeWidth={1.75} aria-hidden="true" />
+              <span>Compare scenarios · {currentModel?.display_name ?? selectedModelId}</span>
+            </h2>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setCompareOpen(false)}
+              aria-label="Close compare scenarios dialog"
+            >
+              <X size={15} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="modal-body history-list">
+            <div className="compare-modal-intro">
+              <span>
+                Overlay up to 2 saved drafts or published commits against the active sandbox ({compareTargets.length}
+                /2 selected).
               </span>
-              <button className="icon-btn" onClick={() => setCompareOpen(false)} aria-label="Close">
-                <X size={15} strokeWidth={1.75} />
-              </button>
-            </div>
-            <div className="modal-body history-list">
-              <div className="compare-modal-intro">
-                <span>
-                  Overlay up to 2 saved drafts or published commits against the active sandbox ({compareTargets.length}
-                  /2 selected).
-                </span>
-                {compareTargets.length > 0 && (
-                  <button type="button" className="link-btn" onClick={() => setCompareTargets([])}>
-                    Clear selection
-                  </button>
-                )}
-              </div>
-
-              {(draftsQ.data ?? []).length === 0 && (commitsQ.data ?? []).length === 0 ? (
-                <div className="empty-state">
-                  No saved drafts or published commits exist yet for this model. Use{" "}
-                  <strong>Review &amp; publish</strong> to save a WIP draft or publish a commit, then select up to two
-                  here for side-by-side comparison.
-                </div>
-              ) : (
-                <>
-                  <div className="compare-section">
-                    <div className="compare-section-title">
-                      Saved drafts ({(draftsQ.data ?? []).length})
-                    </div>
-                    {(draftsQ.data ?? []).length === 0 ? (
-                      <div className="empty-state">No saved drafts yet.</div>
-                    ) : (
-                      <div className="compare-list">
-                        {(draftsQ.data ?? []).map((d) => {
-                          const selIdx = compareTargets.findIndex((t) => t.kind === "draft" && t.id === d.id);
-                          const checked = selIdx >= 0;
-                          const disabled = !checked && compareTargets.length >= 2;
-                          const swatchColor =
-                            checked
-                              ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
-                              : undefined;
-                          return (
-                            <label
-                              key={d.id}
-                              className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
-                            >
-                              <input
-                                type="checkbox"
-                                className="compare-option-check"
-                                checked={checked}
-                                disabled={disabled}
-                                onChange={() => toggleCompareTarget(d.id, "draft")}
-                              />
-                              <div className="compare-option-body">
-                                <div className="compare-option-top">
-                                  <span className="compare-option-name">
-                                    {swatchColor && (
-                                      <span className="compare-swatch" style={{ backgroundColor: swatchColor }} />
-                                    )}
-                                    <strong>{d.name}</strong>
-                                  </span>
-                                  <span className="mono chip">Draft · {d.stack_hash}</span>
-                                </div>
-                                <div className="compare-option-meta mono">
-                                  {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · {d.summary.rule_count}{" "}
-                                  rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="compare-section">
-                    <div className="compare-section-title">
-                      Published commits ({(commitsQ.data ?? []).length})
-                    </div>
-                    {(commitsQ.data ?? []).length === 0 ? (
-                      <div className="empty-state">No published commits yet.</div>
-                    ) : (
-                      <div className="compare-list">
-                        {(commitsQ.data ?? []).map((c) => {
-                          const selIdx = compareTargets.findIndex((t) => t.kind === "commit" && t.id === c.id);
-                          const checked = selIdx >= 0;
-                          const disabled = !checked && compareTargets.length >= 2;
-                          const swatchColor =
-                            checked
-                              ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
-                              : undefined;
-                          return (
-                            <label
-                              key={c.id}
-                              className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
-                            >
-                              <input
-                                type="checkbox"
-                                className="compare-option-check"
-                                checked={checked}
-                                disabled={disabled}
-                                onChange={() => toggleCompareTarget(c.id, "commit")}
-                              />
-                              <div className="compare-option-body">
-                                <div className="compare-option-top">
-                                  <span className="compare-option-name">
-                                    {swatchColor && (
-                                      <span className="compare-swatch" style={{ backgroundColor: swatchColor }} />
-                                    )}
-                                    <strong>{c.name}</strong>
-                                  </span>
-                                  <span className="mono chip">Commit · {c.stack_hash}</span>
-                                </div>
-                                <div className="compare-option-meta mono">
-                                  {c.created_by} · {new Date(c.created_at).toLocaleString()} · {c.summary.rule_count}{" "}
-                                  rules · Δ {formatMetric(c.summary.total_delta, metricMeta?.unit, true)}
-                                </div>
-                              </div>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={compareTargets.length === 0}
-                  onClick={() => setCompareTargets([])}
-                >
+              {compareTargets.length > 0 && (
+                <button type="button" className="link-btn" onClick={() => setCompareTargets([])}>
                   Clear selection
                 </button>
-                <button type="button" className="btn btn-primary" onClick={() => setCompareOpen(false)}>
-                  Done
-                </button>
+              )}
+            </div>
+
+            {(draftsQ.data ?? []).length === 0 && (commitsQ.data ?? []).length === 0 ? (
+              <div className="empty-state">
+                No saved drafts or published commits exist yet for this model. Use{" "}
+                <strong>Review &amp; publish</strong> to save a WIP draft or publish a commit, then select up to two
+                here for side-by-side comparison.
               </div>
+            ) : (
+              <>
+                <div className="compare-section">
+                  <div className="compare-section-title">
+                    Saved drafts ({(draftsQ.data ?? []).length})
+                  </div>
+                  {(draftsQ.data ?? []).length === 0 ? (
+                    <div className="empty-state">No saved drafts yet.</div>
+                  ) : (
+                    <div className="compare-list">
+                      {(draftsQ.data ?? []).map((d) => {
+                        const selIdx = compareTargets.findIndex((t) => t.kind === "draft" && t.id === d.id);
+                        const checked = selIdx >= 0;
+                        const disabled = !checked && compareTargets.length >= 2;
+                        const swatchColor =
+                          checked
+                            ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
+                            : undefined;
+                        return (
+                          <label
+                            key={d.id}
+                            className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="compare-option-check"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={() => toggleCompareTarget(d.id, "draft")}
+                            />
+                            <div className="compare-option-body">
+                              <div className="compare-option-top">
+                                <span className="compare-option-name">
+                                  {swatchColor && (
+                                    <span
+                                      className="compare-swatch"
+                                      style={{ backgroundColor: swatchColor }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <strong>{d.name}</strong>
+                                </span>
+                                <span className="mono chip">Draft · {d.stack_hash}</span>
+                              </div>
+                              <div className="compare-option-meta mono">
+                                {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · {d.summary.rule_count}{" "}
+                                rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="compare-section">
+                  <div className="compare-section-title">
+                    Published commits ({(commitsQ.data ?? []).length})
+                  </div>
+                  {(commitsQ.data ?? []).length === 0 ? (
+                    <div className="empty-state">No published commits yet.</div>
+                  ) : (
+                    <div className="compare-list">
+                      {(commitsQ.data ?? []).map((c) => {
+                        const selIdx = compareTargets.findIndex((t) => t.kind === "commit" && t.id === c.id);
+                        const checked = selIdx >= 0;
+                        const disabled = !checked && compareTargets.length >= 2;
+                        const swatchColor =
+                          checked
+                            ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
+                            : undefined;
+                        return (
+                          <label
+                            key={c.id}
+                            className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="compare-option-check"
+                              checked={checked}
+                              disabled={disabled}
+                              onChange={() => toggleCompareTarget(c.id, "commit")}
+                            />
+                            <div className="compare-option-body">
+                              <div className="compare-option-top">
+                                <span className="compare-option-name">
+                                  {swatchColor && (
+                                    <span
+                                      className="compare-swatch"
+                                      style={{ backgroundColor: swatchColor }}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <strong>{c.name}</strong>
+                                </span>
+                                <span className="mono chip">Commit · {c.stack_hash}</span>
+                              </div>
+                              <div className="compare-option-meta mono">
+                                {c.created_by} · {new Date(c.created_at).toLocaleString()} · {c.summary.rule_count}{" "}
+                                rules · Δ {formatMetric(c.summary.total_delta, metricMeta?.unit, true)}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={compareTargets.length === 0}
+                onClick={() => setCompareTargets([])}
+              >
+                Clear selection
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => setCompareOpen(false)}>
+                Done
+              </button>
             </div>
           </div>
-        </div>
+        </AccessibleModal>
       )}
 
       {demoOpen && <StageshowDemoModal theme={theme} onClose={() => setDemoOpen(false)} />}
 
-      {toastMsg && <div className="toast">{toastMsg}</div>}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {toastMsg ?? ""}
+      </div>
+      {toastMsg && (
+        <div className="toast" aria-hidden="true">
+          {toastMsg}
+        </div>
+      )}
     </div>
   );
 }

@@ -384,7 +384,7 @@ export function ForecastGrid({
 
     const goodColor = theme === "dark" ? "#4ade80" : "#15803d";
     const badColor = theme === "dark" ? "#f87171" : "#c53030";
-    const mutedColor = theme === "dark" ? "#6c7482" : "#8b96a0";
+    const mutedColor = theme === "dark" ? "#919ba8" : "#5f6b76";
 
     const pDefs: ColDef<PivotRow>[] = periods.map((p) => {
       const pKey = String(p);
@@ -611,6 +611,11 @@ export function ForecastGrid({
           }
           defaultColDef={{ sortable: !hasDrillDown, resizable: true, flex: 1 }}
           onCellClicked={handleCellClicked}
+          onGridReady={() => {
+            document
+              .querySelectorAll(".ag-wrapper .ag-header-viewport[role='presentation'][tabindex]")
+              .forEach((el) => el.removeAttribute("tabindex"));
+          }}
           rowHeight={34}
           headerHeight={36}
           animateRows={false}
