@@ -555,12 +555,12 @@ export function ForecastGrid({
         <div className="matrix-head-actions">
           {onChangeDrillDownDim && availableDrillOptions.length > 0 && (
             <label className="inline-ctrl">
-              <span className="ctrl-label">Drill-down</span>
+              <span className="ctrl-label">Sub Rows</span>
               <select
                 className="select select-sm"
                 value={drillDownDim ?? ""}
                 onChange={(e) => onChangeDrillDownDim(e.target.value || null)}
-                aria-label="Drill-down dimension"
+                aria-label="Sub Rows dimension"
               >
                 <option value="">None</option>
                 {availableDrillOptions.map((opt) => (
