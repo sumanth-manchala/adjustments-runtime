@@ -20,6 +20,7 @@ import { AccessibleModal } from "./AccessibleModal";
 export interface OpenSessionIntent {
   modelId: string;
   snapshotId: string;
+  rebasedFromSnapshotId?: string;
   title: string;
   owner: string;
   notes: string;
@@ -49,6 +50,8 @@ interface WorkbenchItem {
   modelId: string;
   modelName: string;
   snapshotId: string;
+  snapshotAvailable: boolean;
+  latestSnapshotId: string | null;
   actor: string;
   timestamp: string;
   ruleCount: number;
@@ -156,46 +159,83 @@ export function AdjustmentWorkbench({
   };
 
   const items = useMemo<WorkbenchItem[]>(() => {
-    const draftItems: WorkbenchItem[] = drafts.map((d) => ({
-      key: `draft:${d.id}`,
-      id: d.id,
-      kind: "draft",
-      name: d.name,
-      modelId: d.model_id,
-      modelName: modelMap.get(d.model_id)?.display_name ?? d.model_id,
-      snapshotId: d.snapshot_id,
-      actor: d.updated_by,
-      timestamp: d.updated_at,
-      ruleCount: d.summary?.rule_count ?? d.rules.filter((r) => r.enabled).length,
-      targetMetric: d.summary?.target_metric ?? modelMap.get(d.model_id)?.primary_metric ?? "",
-      totalDelta: d.summary?.total_delta ?? 0,
-      notes: d.notes,
-      stackHash: d.stack_hash,
-      rules: d.rules,
-    }));
+    const buildSnapMeta = (modelId: string, snapId: string) => {
+      const m = modelMap.get(modelId);
+      const snaps = m?.snapshots ?? [];
+      const snapshotAvailable = snaps.some((s) => s.snapshot_id === snapId);
+      const latestSnapshotId = snaps[0]?.snapshot_id ?? null;
+      return { snapshotAvailable, latestSnapshotId };
+    };
 
-    const commitItems: WorkbenchItem[] = commits.map((c) => ({
-      key: `commit:${c.id}`,
-      id: c.id,
-      kind: "commit",
-      name: c.name,
-      modelId: c.model_id,
-      modelName: modelMap.get(c.model_id)?.display_name ?? c.model_id,
-      snapshotId: c.snapshot_id,
-      actor: c.created_by,
-      timestamp: c.created_at,
-      ruleCount: c.summary?.rule_count ?? c.rules.filter((r) => r.enabled).length,
-      targetMetric: c.summary?.target_metric ?? modelMap.get(c.model_id)?.primary_metric ?? "",
-      totalDelta: c.summary?.total_delta ?? 0,
-      notes: c.rationale,
-      stackHash: c.stack_hash,
-      rules: c.rules,
-    }));
+    const draftItems: WorkbenchItem[] = drafts.map((d) => {
+      const { snapshotAvailable, latestSnapshotId } = buildSnapMeta(d.model_id, d.snapshot_id);
+      return {
+        key: `draft:${d.id}`,
+        id: d.id,
+        kind: "draft",
+        name: d.name,
+        modelId: d.model_id,
+        modelName: modelMap.get(d.model_id)?.display_name ?? d.model_id,
+        snapshotId: d.snapshot_id,
+        snapshotAvailable,
+        latestSnapshotId,
+        actor: d.updated_by,
+        timestamp: d.updated_at,
+        ruleCount: d.summary?.rule_count ?? d.rules.filter((r) => r.enabled).length,
+        targetMetric: d.summary?.target_metric ?? modelMap.get(d.model_id)?.primary_metric ?? "",
+        totalDelta: d.summary?.total_delta ?? 0,
+        notes: d.notes,
+        stackHash: d.stack_hash,
+        rules: d.rules,
+      };
+    });
+
+    const commitItems: WorkbenchItem[] = commits.map((c) => {
+      const { snapshotAvailable, latestSnapshotId } = buildSnapMeta(c.model_id, c.snapshot_id);
+      return {
+        key: `commit:${c.id}`,
+        id: c.id,
+        kind: "commit",
+        name: c.name,
+        modelId: c.model_id,
+        modelName: modelMap.get(c.model_id)?.display_name ?? c.model_id,
+        snapshotId: c.snapshot_id,
+        snapshotAvailable,
+        latestSnapshotId,
+        actor: c.created_by,
+        timestamp: c.created_at,
+        ruleCount: c.summary?.rule_count ?? c.rules.filter((r) => r.enabled).length,
+        targetMetric: c.summary?.target_metric ?? modelMap.get(c.model_id)?.primary_metric ?? "",
+        totalDelta: c.summary?.total_delta ?? 0,
+        notes: c.rationale,
+        stackHash: c.stack_hash,
+        rules: c.rules,
+      };
+    });
 
     return [...draftItems, ...commitItems].sort(
       (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
     );
   }, [drafts, commits, modelMap]);
+
+  const handleOpenItem = (item: WorkbenchItem) => {
+    const targetSnap = item.snapshotAvailable
+      ? item.snapshotId
+      : (item.latestSnapshotId ?? item.snapshotId);
+    onOpenSession({
+      modelId: item.modelId,
+      snapshotId: targetSnap,
+      rebasedFromSnapshotId:
+        !item.snapshotAvailable && item.latestSnapshotId ? item.snapshotId : undefined,
+      title: item.name,
+      owner: item.actor,
+      notes: item.notes,
+      sourceKind: item.kind,
+      draftId: item.kind === "draft" ? item.id : null,
+      sourceHash: item.stackHash,
+      initialRules: item.rules,
+    });
+  };
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -384,19 +424,8 @@ export function AdjustmentWorkbench({
                             <button
                               type="button"
                               className="wb-row-link"
-                              onClick={() =>
-                                onOpenSession({
-                                  modelId: item.modelId,
-                                  snapshotId: item.snapshotId,
-                                  title: item.name,
-                                  owner: item.actor,
-                                  notes: item.notes,
-                                  sourceKind: item.kind,
-                                  draftId: item.kind === "draft" ? item.id : null,
-                                  sourceHash: item.stackHash,
-                                  initialRules: item.rules,
-                                })
-                              }
+                              disabled={!item.snapshotAvailable && !item.latestSnapshotId}
+                              onClick={() => handleOpenItem(item)}
                             >
                               {item.name}
                             </button>
@@ -419,9 +448,19 @@ export function AdjustmentWorkbench({
                         <td>
                           <div className="wb-model-cell">
                             <span className="wb-model-name">{item.modelName}</span>
-                            <span className="wb-snap-pill mono" title={`Locked Iceberg snapshot ${item.snapshotId}`}>
+                            <span
+                              className={`wb-snap-pill mono ${item.snapshotAvailable ? "" : "expired"}`}
+                              title={
+                                item.snapshotAvailable
+                                  ? `Locked Iceberg snapshot ${item.snapshotId}`
+                                  : `Original snapshot ${item.snapshotId} is no longer in Iceberg — opening rebases layers onto latest snapshot ${item.latestSnapshotId ?? ""}`
+                              }
+                            >
                               <Lock size={10} strokeWidth={2} aria-hidden="true" />
-                              snap {item.snapshotId.slice(-8)}
+                              <span>snap {item.snapshotId.slice(-8)}</span>
+                              {!item.snapshotAvailable && (
+                                <span className="wb-snap-expired-tag">expired</span>
+                              )}
                             </span>
                           </div>
                         </td>
@@ -450,21 +489,21 @@ export function AdjustmentWorkbench({
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              onClick={() =>
-                                onOpenSession({
-                                  modelId: item.modelId,
-                                  snapshotId: item.snapshotId,
-                                  title: item.name,
-                                  owner: item.actor,
-                                  notes: item.notes,
-                                  sourceKind: item.kind,
-                                  draftId: item.kind === "draft" ? item.id : null,
-                                  sourceHash: item.stackHash,
-                                  initialRules: item.rules,
-                                })
+                              disabled={!item.snapshotAvailable && !item.latestSnapshotId}
+                              title={
+                                !item.snapshotAvailable && item.latestSnapshotId
+                                  ? `Rebase saved layers onto latest snapshot ${item.latestSnapshotId.slice(-8)}`
+                                  : undefined
                               }
+                              onClick={() => handleOpenItem(item)}
                             >
-                              <span>{item.kind === "draft" ? "Resume" : "Open"}</span>
+                              <span>
+                                {!item.snapshotAvailable
+                                  ? "Rebase"
+                                  : item.kind === "draft"
+                                    ? "Resume"
+                                    : "Open"}
+                              </span>
                               <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
                             </button>
                             {item.kind === "draft" && (

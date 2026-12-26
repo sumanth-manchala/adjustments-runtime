@@ -2453,6 +2453,20 @@ textarea:focus-visible,
   color: var(--ss-text-faint);
 }
 
+.wb-snap-pill.expired {
+  color: var(--ss-warning-text);
+}
+
+.wb-snap-expired-tag {
+  font-family: var(--ss-font);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: var(--ss-radius-pill);
+  background: var(--ss-warning-soft);
+  color: var(--ss-warning-text);
+}
+
 .wb-impact-cell {
   display: flex;
   flex-direction: column;

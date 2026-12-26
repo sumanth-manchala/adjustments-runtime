@@ -177,6 +177,11 @@ export default function App() {
     });
     setSessionNonce((n) => n + 1);
     setView("session");
+    if (intent.rebasedFromSnapshotId) {
+      showToast(
+        `Original snapshot ${intent.rebasedFromSnapshotId.slice(-8)} expired — rebased onto latest snapshot ${intent.snapshotId.slice(-8)}.`,
+      );
+    }
   };
 
   const handleBackToWorkbench = () => {
@@ -804,15 +809,42 @@ export default function App() {
           <div className="loading-state">
             <div className="loading-card">
               <div className="loading-title">
-                {sessionQ.data?.status === "FAILED"
-                  ? "Worker failed to start"
+                {sessionQ.data?.status === "FAILED" || errorBanner
+                  ? "Unable to open locked snapshot"
                   : "Loading locked Iceberg snapshot…"}
               </div>
               <div className="loading-sub">
-                {sessionQ.data?.error ??
+                {errorBanner ??
+                  sessionQ.data?.error ??
                   sessionQ.data?.status_detail ??
                   "Run `pixi run seed-reset` if no Iceberg snapshots exist yet."}
               </div>
+              {errorBanner && currentModel?.snapshots[0] && currentModel.snapshots[0].snapshot_id !== selectedSnapshotId && (
+                <div style={{ marginTop: 12, display: "flex", justifyContent: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => {
+                      const latest = currentModel.snapshots[0];
+                      setActiveSessionMeta((prev) =>
+                        prev ? { ...prev, snapshotId: latest.snapshot_id } : prev,
+                      );
+                      setErrorBanner(null);
+                      setSessionNonce((n) => n + 1);
+                      showToast(`Rebased onto latest snapshot ${latest.snapshot_id.slice(-8)}.`);
+                    }}
+                  >
+                    Rebase onto latest snapshot ({currentModel.snapshots[0].snapshot_id.slice(-8)})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleBackToWorkbench}
+                  >
+                    Back to Workbench
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         ) : (
