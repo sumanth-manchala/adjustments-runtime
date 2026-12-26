@@ -676,3 +676,39 @@ def test_export_sr11_7_audit_pack_zip(client: TestClient):
         mx_fb = list(csv.DictReader(io.StringIO(zf.read("cohort_matrix.csv").decode("utf-8"))))
         assert len(mx_fb) == 27
         assert "product" in mx_fb[0] and "quarter" in mx_fb[0]
+
+
+def test_workbench_global_drafts_and_commits_listing(client: TestClient):
+    s_retail = client.post("/api/sessions", json={"model_id": "retail_credit_9q"}).json()
+    s_ppnr = client.post("/api/sessions", json={"model_id": "ppnr_9q"}).json()
+
+    d_resp = client.post(
+        f"/api/sessions/{s_retail['session_id']}/drafts",
+        json={
+            "name": "Workbench Retail WIP",
+            "notes": "Testing workbench draft listing",
+            "updated_by": "analyst-a",
+            "rules": [],
+            "target_metric": "nco",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert d_resp.status_code == 200
+
+    c_resp = client.post(
+        f"/api/sessions/{s_ppnr['session_id']}/commit",
+        json={
+            "name": "Workbench PPNR Commit",
+            "rationale": "Testing workbench commit listing",
+            "created_by": "analyst-b",
+            "rules": [],
+            "target_metric": "ppnr",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert c_resp.status_code == 200
+
+    all_drafts = client.get("/api/drafts").json()
+    all_commits = client.get("/api/commits").json()
+    assert any(d["name"] == "Workbench Retail WIP" and d["model_id"] == "retail_credit_9q" for d in all_drafts)
+    assert any(c["name"] == "Workbench PPNR Commit" and c["model_id"] == "ppnr_9q" for c in all_commits)

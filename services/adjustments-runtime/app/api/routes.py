@@ -443,6 +443,35 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
     )
 
 
+@router.get("/drafts", response_model=list[DraftResponse])
+def list_all_drafts(request: Request) -> list[DraftResponse]:
+    SessionLocal = request.app.state.session_factory
+    with SessionLocal() as db:
+        rows = (
+            db.query(DraftRecord)
+            .order_by(DraftRecord.updated_at.desc())
+            .limit(100)
+            .all()
+        )
+        return [
+            DraftResponse(
+                id=r.id,
+                session_id=r.session_id,
+                model_id=r.model_id,
+                snapshot_id=str(r.snapshot_id),
+                name=r.name,
+                notes=r.notes,
+                updated_by=r.updated_by,
+                stack_hash=r.stack_hash,
+                rules=json.loads(r.rules_json),
+                summary=json.loads(r.summary_json),
+                created_at=r.created_at,
+                updated_at=r.updated_at,
+            )
+            for r in rows
+        ]
+
+
 @router.get("/models/{model_id}/drafts", response_model=list[DraftResponse])
 def list_model_drafts(request: Request, model_id: str) -> list[DraftResponse]:
     SessionLocal = request.app.state.session_factory
@@ -483,6 +512,34 @@ def delete_draft(request: Request, draft_id: str) -> dict[str, Any]:
         db.delete(draft)
         db.commit()
     return {"deleted": True, "id": draft_id}
+
+
+@router.get("/commits", response_model=list[CommitResponse])
+def list_all_commits(request: Request) -> list[CommitResponse]:
+    SessionLocal = request.app.state.session_factory
+    with SessionLocal() as db:
+        rows = (
+            db.query(AdjustmentSetRecord)
+            .order_by(AdjustmentSetRecord.created_at.desc())
+            .limit(100)
+            .all()
+        )
+        return [
+            CommitResponse(
+                id=r.id,
+                session_id=r.session_id,
+                model_id=r.model_id,
+                snapshot_id=str(r.snapshot_id),
+                name=r.name,
+                rationale=r.rationale,
+                created_by=r.created_by,
+                stack_hash=r.stack_hash,
+                rules=json.loads(r.rules_json),
+                summary=json.loads(r.summary_json),
+                created_at=r.created_at,
+            )
+            for r in rows
+        ]
 
 
 @router.get("/models/{model_id}/commits", response_model=list[CommitResponse])

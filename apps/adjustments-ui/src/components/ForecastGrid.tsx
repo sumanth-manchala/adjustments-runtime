@@ -14,9 +14,12 @@ import type { ColumnMeta } from "../api/types";
 interface ForecastGridProps {
   arrowTable: Table | null;
   groupByDim: string;
+  rowOptions?: ColumnMeta[];
+  onChangeGroupByDim?: (dim: string) => void;
   timeAxisName: string;
   metricMeta: ColumnMeta | undefined;
   displayMode: "adj" | "base" | "delta";
+  onDisplayModeChange?: (mode: "adj" | "base" | "delta") => void;
   theme: "light" | "dark";
   onCellQuickTweak: (dimValue: string, period: string | number | null, childDimValue?: string | null) => void;
   drillDownDim?: string | null;
@@ -63,9 +66,12 @@ function escapeCsvCell(value: string | number | boolean | null | undefined): str
 export function ForecastGrid({
   arrowTable,
   groupByDim,
+  rowOptions,
+  onChangeGroupByDim,
   timeAxisName,
   metricMeta,
   displayMode,
+  onDisplayModeChange,
   theme,
   onCellQuickTweak,
   drillDownDim = null,
@@ -553,6 +559,23 @@ export function ForecastGrid({
           <div className="section-sub">Arrow IPC + DuckDB roll-up · Click any cell to pre-fill the precision form</div>
         </div>
         <div className="matrix-head-actions">
+          {onChangeGroupByDim && rowOptions && rowOptions.length > 0 && (
+            <label className="inline-ctrl">
+              <span className="ctrl-label">Rows</span>
+              <select
+                className="select select-sm"
+                value={groupByDim}
+                onChange={(e) => onChangeGroupByDim(e.target.value)}
+                aria-label="Rows dimension"
+              >
+                {rowOptions.map((opt) => (
+                  <option key={opt.name} value={opt.name}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {onChangeDrillDownDim && availableDrillOptions.length > 0 && (
             <label className="inline-ctrl">
               <span className="ctrl-label">Sub Rows</span>
@@ -570,6 +593,21 @@ export function ForecastGrid({
                 ))}
               </select>
             </label>
+          )}
+          {onDisplayModeChange && (
+            <div className="segmented" role="group" aria-label="Grid display mode">
+              {(["adj", "base", "delta"] as const).map((mode) => (
+                <button
+                  type="button"
+                  key={mode}
+                  className={`seg-btn ${displayMode === mode ? "active" : ""}`}
+                  aria-pressed={displayMode === mode}
+                  onClick={() => onDisplayModeChange(mode)}
+                >
+                  {mode === "adj" ? "Adjusted" : mode === "base" ? "Base" : "Delta"}
+                </button>
+              ))}
+            </div>
           )}
           {drillDownDim && parentKeys.length > 0 && (
             <button

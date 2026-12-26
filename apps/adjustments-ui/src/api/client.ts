@@ -105,6 +105,8 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  listAllDrafts: () => jsonFetch<DraftResponse[]>("/api/drafts"),
+
   listDrafts: (modelId: string) =>
     jsonFetch<DraftResponse[]>(`/api/models/${modelId}/drafts`),
 
@@ -128,6 +130,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  listAllCommits: () => jsonFetch<CommitResponse[]>("/api/commits"),
 
   listCommits: (modelId: string) =>
     jsonFetch<CommitResponse[]>(`/api/models/${modelId}/commits`),
