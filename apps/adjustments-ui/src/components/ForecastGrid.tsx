@@ -1,7 +1,13 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Table } from "apache-arrow";
 import { AgGridReact } from "ag-grid-react";
-import { themeQuartz, type ColDef, type CellClickedEvent } from "ag-grid-community";
+import {
+  themeQuartz,
+  type CellClickedEvent,
+  type ColDef,
+  type ICellRendererParams,
+} from "ag-grid-community";
+import { ChevronDown, ChevronRight, Download } from "lucide-react";
 import { formatMetric, formatPeriodLabel, isDeltaFavorable } from "../api/client";
 import type { ColumnMeta } from "../api/types";
 
@@ -12,10 +18,47 @@ interface ForecastGridProps {
   metricMeta: ColumnMeta | undefined;
   displayMode: "adj" | "base" | "delta";
   theme: "light" | "dark";
-  onCellQuickTweak: (dimValue: string, period: string | number | null) => void;
+  onCellQuickTweak: (dimValue: string, period: string | number | null, childDimValue?: string | null) => void;
+  drillDownDim?: string | null;
+  drillDownOptions?: ColumnMeta[];
+  onChangeDrillDownDim?: (dim: string | null) => void;
+  childArrowTable?: Table | null;
 }
 
-type PivotRow = Record<string, string | number>;
+interface PivotRow {
+  __rowId: string;
+  __dimValue: string;
+  __isParent: boolean;
+  __isChild: boolean;
+  __isExpanded: boolean;
+  __parentVal: string;
+  __childVal: string | null;
+  __childCount: number;
+  __baseTotal: number;
+  __adjTotal: number;
+  __deltaTotal: number;
+  __deltaPct: number;
+  [key: string]: string | number | boolean | null;
+}
+
+interface MetricBucket {
+  base: Record<string, number>;
+  adj: Record<string, number>;
+  delta: Record<string, number>;
+}
+
+function formatDimName(dim: string): string {
+  return dim.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+function escapeCsvCell(value: string | number | boolean | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  const str = String(value);
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
 
 export function ForecastGrid({
   arrowTable,
@@ -25,9 +68,26 @@ export function ForecastGrid({
   displayMode,
   theme,
   onCellQuickTweak,
+  drillDownDim = null,
+  drillDownOptions,
+  onChangeDrillDownDim,
+  childArrowTable = null,
 }: ForecastGridProps) {
   const unit = metricMeta?.unit ?? "usd";
   const isAvg = metricMeta?.agg === "weighted_avg";
+
+  const [expandedParents, setExpandedParents] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setExpandedParents({});
+  }, [groupByDim, drillDownDim]);
+
+  const toggleParent = useCallback((parentVal: string) => {
+    setExpandedParents((prev) => ({
+      ...prev,
+      [parentVal]: !prev[parentVal],
+    }));
+  }, []);
 
   const gridTheme = useMemo(
     () =>
@@ -57,8 +117,22 @@ export function ForecastGrid({
     [theme],
   );
 
-  const { rowData, periods } = useMemo(() => {
-    if (!arrowTable || !metricMeta) return { rowData: [] as PivotRow[], periods: [] as (string | number)[] };
+  const availableDrillOptions = useMemo(
+    () => (drillDownOptions ?? []).filter((opt) => opt.name !== groupByDim),
+    [drillDownOptions, groupByDim],
+  );
+
+  const hasDrillDown = Boolean(drillDownDim && childArrowTable);
+
+  const { rowData, periods, parentKeys, childRowCount } = useMemo(() => {
+    if (!arrowTable || !metricMeta) {
+      return {
+        rowData: [] as PivotRow[],
+        periods: [] as (string | number)[],
+        parentKeys: [] as string[],
+        childRowCount: 0,
+      };
+    }
 
     const dimCol = arrowTable.getChild(groupByDim);
     const tCol = arrowTable.getChild(timeAxisName);
@@ -67,11 +141,16 @@ export function ForecastGrid({
     const deltaCol = arrowTable.getChild(`${metricMeta.name}_delta`);
 
     if (!dimCol || !tCol || !baseCol || !adjCol || !deltaCol) {
-      return { rowData: [] as PivotRow[], periods: [] as (string | number)[] };
+      return {
+        rowData: [] as PivotRow[],
+        periods: [] as (string | number)[],
+        parentKeys: [] as string[],
+        childRowCount: 0,
+      };
     }
 
     const pMap = new Map<string, string | number>();
-    const byDim = new Map<string, { base: Record<string, number>; adj: Record<string, number>; delta: Record<string, number> }>();
+    const byParent = new Map<string, MetricBucket>();
 
     for (let i = 0; i < arrowTable.numRows; i++) {
       const dimVal = String(dimCol.get(i));
@@ -79,25 +158,67 @@ export function ForecastGrid({
       const pVal = typeof rawP === "number" ? rawP : String(rawP);
       const pKey = String(pVal);
       pMap.set(pKey, pVal);
-      if (!byDim.has(dimVal)) {
-        byDim.set(dimVal, { base: {}, adj: {}, delta: {} });
+      if (!byParent.has(dimVal)) {
+        byParent.set(dimVal, { base: {}, adj: {}, delta: {} });
       }
-      const bucket = byDim.get(dimVal)!;
+      const bucket = byParent.get(dimVal)!;
       bucket.base[pKey] = Number(baseCol.get(i) ?? 0);
       bucket.adj[pKey] = Number(adjCol.get(i) ?? 0);
       bucket.delta[pKey] = Number(deltaCol.get(i) ?? 0);
     }
 
+    const childrenByParent = new Map<string, Map<string, MetricBucket>>();
+    if (drillDownDim && childArrowTable) {
+      const cParentCol = childArrowTable.getChild(groupByDim);
+      const cChildCol = childArrowTable.getChild(drillDownDim);
+      const cTimeCol = childArrowTable.getChild(timeAxisName);
+      const cBaseCol = childArrowTable.getChild(`${metricMeta.name}_base`);
+      const cAdjCol = childArrowTable.getChild(`${metricMeta.name}_adj`);
+      const cDeltaCol = childArrowTable.getChild(`${metricMeta.name}_delta`);
+
+      if (cParentCol && cChildCol && cTimeCol && cBaseCol && cAdjCol && cDeltaCol) {
+        for (let i = 0; i < childArrowTable.numRows; i++) {
+          const pDim = String(cParentCol.get(i));
+          const cDim = String(cChildCol.get(i));
+          const rawP = cTimeCol.get(i);
+          const pVal = typeof rawP === "number" ? rawP : String(rawP);
+          const pKey = String(pVal);
+          pMap.set(pKey, pVal);
+
+          if (!childrenByParent.has(pDim)) {
+            childrenByParent.set(pDim, new Map<string, MetricBucket>());
+          }
+          const cMap = childrenByParent.get(pDim)!;
+          if (!cMap.has(cDim)) {
+            cMap.set(cDim, { base: {}, adj: {}, delta: {} });
+          }
+          const cBucket = cMap.get(cDim)!;
+          cBucket.base[pKey] = Number(cBaseCol.get(i) ?? 0);
+          cBucket.adj[pKey] = Number(cAdjCol.get(i) ?? 0);
+          cBucket.delta[pKey] = Number(cDeltaCol.get(i) ?? 0);
+        }
+      }
+    }
+
     const sortedP = Array.from(pMap.values()).sort((a, b) =>
       typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)),
     );
-    const rows: PivotRow[] = [];
 
-    for (const [dimVal, bucket] of byDim.entries()) {
-      const row: PivotRow = { __dimValue: dimVal };
+    const buildRow = (
+      rowId: string,
+      dimValue: string,
+      isParent: boolean,
+      isChild: boolean,
+      isExpanded: boolean,
+      parentVal: string,
+      childVal: string | null,
+      childCount: number,
+      bucket: MetricBucket,
+    ): PivotRow => {
       let sumBase = 0;
       let sumAdj = 0;
       let sumDelta = 0;
+      const periodFields: Record<string, number> = {};
       for (const p of sortedP) {
         const pKey = String(p);
         const b = bucket.base[pKey] ?? 0;
@@ -106,27 +227,159 @@ export function ForecastGrid({
         sumBase += b;
         sumAdj += a;
         sumDelta += d;
-        row[`p_${pKey}`] = displayMode === "base" ? b : displayMode === "delta" ? d : a;
+        periodFields[`p_${pKey}`] = displayMode === "base" ? b : displayMode === "delta" ? d : a;
       }
       const div = isAvg && sortedP.length > 0 ? sortedP.length : 1;
-      row.__baseTotal = sumBase / div;
-      row.__adjTotal = sumAdj / div;
-      row.__deltaTotal = sumDelta / div;
-      row.__deltaPct = Math.abs(row.__baseTotal) > 1e-12 ? row.__deltaTotal / Math.abs(row.__baseTotal) : 0;
-      rows.push(row);
+      const baseTotal = sumBase / div;
+      const adjTotal = sumAdj / div;
+      const deltaTotal = sumDelta / div;
+      const deltaPct = Math.abs(baseTotal) > 1e-12 ? deltaTotal / Math.abs(baseTotal) : 0;
+
+      return {
+        __rowId: rowId,
+        __dimValue: dimValue,
+        __isParent: isParent,
+        __isChild: isChild,
+        __isExpanded: isExpanded,
+        __parentVal: parentVal,
+        __childVal: childVal,
+        __childCount: childCount,
+        __baseTotal: baseTotal,
+        __adjTotal: adjTotal,
+        __deltaTotal: deltaTotal,
+        __deltaPct: deltaPct,
+        ...periodFields,
+      };
+    };
+
+    const rows: PivotRow[] = [];
+    const pKeys: string[] = [];
+    let visibleChildren = 0;
+
+    for (const [parentVal, bucket] of byParent.entries()) {
+      pKeys.push(parentVal);
+      const childMap = hasDrillDown ? childrenByParent.get(parentVal) : undefined;
+      const childCount = childMap ? childMap.size : 0;
+      const isExpanded = Boolean(hasDrillDown && expandedParents[parentVal] && childCount > 0);
+
+      rows.push(
+        buildRow(
+          `parent::${parentVal}`,
+          parentVal,
+          true,
+          false,
+          isExpanded,
+          parentVal,
+          null,
+          childCount,
+          bucket,
+        ),
+      );
+
+      if (isExpanded && childMap) {
+        for (const [childVal, cBucket] of childMap.entries()) {
+          visibleChildren += 1;
+          rows.push(
+            buildRow(
+              `child::${parentVal}::${childVal}`,
+              childVal,
+              false,
+              true,
+              false,
+              parentVal,
+              childVal,
+              0,
+              cBucket,
+            ),
+          );
+        }
+      }
     }
 
-    return { rowData: rows, periods: sortedP };
-  }, [arrowTable, groupByDim, timeAxisName, metricMeta, displayMode, isAvg]);
+    return { rowData: rows, periods: sortedP, parentKeys: pKeys, childRowCount: visibleChildren };
+  }, [
+    arrowTable,
+    childArrowTable,
+    groupByDim,
+    drillDownDim,
+    hasDrillDown,
+    expandedParents,
+    timeAxisName,
+    metricMeta,
+    displayMode,
+    isAvg,
+  ]);
+
+  const allExpanded = useMemo(
+    () => parentKeys.length > 0 && parentKeys.every((k) => Boolean(expandedParents[k])),
+    [parentKeys, expandedParents],
+  );
+
+  const handleToggleAll = () => {
+    if (allExpanded) {
+      setExpandedParents({});
+    } else {
+      const next: Record<string, boolean> = {};
+      for (const k of parentKeys) {
+        next[k] = true;
+      }
+      setExpandedParents(next);
+    }
+  };
+
+  const drillDownLabel = useMemo(() => {
+    if (!drillDownDim) return "";
+    const meta = drillDownOptions?.find((d) => d.name === drillDownDim);
+    return meta?.label ?? formatDimName(drillDownDim);
+  }, [drillDownDim, drillDownOptions]);
 
   const colDefs = useMemo<ColDef<PivotRow>[]>(() => {
-    const dimLabel = groupByDim.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+    const dimLabel = formatDimName(groupByDim);
     const dimDef: ColDef<PivotRow> = {
       field: "__dimValue",
-      headerName: dimLabel,
+      headerName: drillDownDim ? `${dimLabel} / ${drillDownLabel}` : dimLabel,
       pinned: "left",
-      minWidth: 150,
-      cellStyle: { fontWeight: 500, cursor: "pointer" },
+      minWidth: hasDrillDown ? 196 : 150,
+      sortable: !hasDrillDown,
+      cellStyle: (params): Record<string, string | number> => ({
+        fontWeight: params.data?.__isChild ? 400 : 500,
+        cursor: "pointer",
+      }),
+      cellRenderer: (params: ICellRendererParams<PivotRow>) => {
+        const row = params.data;
+        if (!row) return null;
+        if (!hasDrillDown) {
+          return <span>{row.__dimValue}</span>;
+        }
+        if (row.__isChild) {
+          return (
+            <div className="grid-tree-cell grid-tree-child">
+              <span className="grid-tree-connector" aria-hidden="true" />
+              <span className="grid-tree-label">{row.__childVal}</span>
+            </div>
+          );
+        }
+        const isExpanded = row.__isExpanded;
+        return (
+          <div className="grid-tree-cell grid-tree-parent">
+            <button
+              type="button"
+              className="grid-expand-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleParent(row.__parentVal);
+              }}
+              aria-label={isExpanded ? `Collapse ${row.__parentVal}` : `Expand ${row.__parentVal}`}
+              aria-expanded={isExpanded}
+              disabled={row.__childCount === 0}
+            >
+              {isExpanded ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />}
+            </button>
+            <span className="grid-tree-label">{row.__dimValue}</span>
+            {row.__childCount > 0 && <span className="grid-child-count num">{row.__childCount}</span>}
+          </div>
+        );
+      },
     };
 
     const goodColor = theme === "dark" ? "#4ade80" : "#15803d";
@@ -139,6 +392,7 @@ export function ForecastGrid({
         field: `p_${pKey}`,
         headerName: formatPeriodLabel(p, timeAxisName),
         minWidth: 94,
+        sortable: !hasDrillDown,
         type: "rightAligned",
         valueFormatter: (params) => formatMetric(Number(params.value ?? 0), unit, displayMode === "delta"),
         cellStyle: (params): Record<string, string | number> => {
@@ -162,6 +416,7 @@ export function ForecastGrid({
         field: "__adjTotal",
         headerName: `Adj ${summaryLabel}`,
         minWidth: 112,
+        sortable: !hasDrillDown,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit),
         cellStyle: { fontWeight: 600, fontVariantNumeric: "tabular-nums" },
@@ -170,6 +425,7 @@ export function ForecastGrid({
         field: "__baseTotal",
         headerName: `Base ${summaryLabel}`,
         minWidth: 112,
+        sortable: !hasDrillDown,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit),
         cellStyle: { color: mutedColor, fontVariantNumeric: "tabular-nums" },
@@ -178,6 +434,7 @@ export function ForecastGrid({
         field: "__deltaTotal",
         headerName: "Delta",
         minWidth: 108,
+        sortable: !hasDrillDown,
         type: "rightAligned",
         valueFormatter: (p) => formatMetric(Number(p.value ?? 0), unit, true),
         cellStyle: (p): Record<string, string | number> => {
@@ -193,6 +450,7 @@ export function ForecastGrid({
         field: "__deltaPct",
         headerName: "Delta %",
         minWidth: 84,
+        sortable: !hasDrillDown,
         type: "rightAligned",
         valueFormatter: (p) => {
           const v = Number(p.value ?? 0);
@@ -209,19 +467,82 @@ export function ForecastGrid({
     ];
 
     return [dimDef, ...pDefs, ...summaryDefs];
-  }, [groupByDim, periods, timeAxisName, unit, displayMode, isAvg, metricMeta?.polarity, theme]);
+  }, [
+    groupByDim,
+    drillDownDim,
+    drillDownLabel,
+    hasDrillDown,
+    toggleParent,
+    periods,
+    timeAxisName,
+    unit,
+    displayMode,
+    isAvg,
+    metricMeta?.polarity,
+    theme,
+  ]);
 
   const handleCellClicked = (ev: CellClickedEvent<PivotRow>) => {
-    const dimVal = ev.data?.__dimValue;
-    if (!dimVal) return;
+    const target = ev.event?.target as HTMLElement | null;
+    if (target?.closest(".grid-expand-btn")) return;
+
+    const row = ev.data;
+    if (!row || !row.__parentVal) return;
+
     const colId = ev.column.getColId();
-    if (colId.startsWith("p_")) {
-      const rawKey = colId.slice(2);
-      const matched = periods.find((p) => String(p) === rawKey) ?? null;
-      onCellQuickTweak(String(dimVal), matched);
+    const matched = colId.startsWith("p_")
+      ? (periods.find((p) => String(p) === colId.slice(2)) ?? null)
+      : null;
+
+    if (row.__isChild) {
+      onCellQuickTweak(row.__parentVal, matched, row.__childVal);
     } else {
-      onCellQuickTweak(String(dimVal), null);
+      onCellQuickTweak(row.__parentVal, matched, null);
     }
+  };
+
+  const handleExportCsv = () => {
+    if (rowData.length === 0) return;
+
+    const summaryLabel = isAvg ? "Avg" : "Total";
+    const headers: string[] = [groupByDim];
+    if (drillDownDim) headers.push(drillDownDim);
+    for (const p of periods) {
+      headers.push(formatPeriodLabel(p, timeAxisName));
+    }
+    headers.push(`Adj ${summaryLabel}`, `Base ${summaryLabel}`, "Delta", "Delta %");
+
+    const lines: string[] = [headers.map(escapeCsvCell).join(",")];
+    for (const row of rowData) {
+      const cells: (string | number)[] = [row.__parentVal];
+      if (drillDownDim) {
+        cells.push(row.__isChild ? (row.__childVal ?? "") : "");
+      }
+      for (const p of periods) {
+        const val = Number(row[`p_${String(p)}`] ?? 0);
+        cells.push(Number.isFinite(val) ? val : "");
+      }
+      cells.push(
+        Number.isFinite(row.__adjTotal) ? row.__adjTotal : "",
+        Number.isFinite(row.__baseTotal) ? row.__baseTotal : "",
+        Number.isFinite(row.__deltaTotal) ? row.__deltaTotal : "",
+        `${(row.__deltaPct * 100).toFixed(2)}%`,
+      );
+      lines.push(cells.map(escapeCsvCell).join(","));
+    }
+
+    const csv = lines.join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const metricSlug = metricMeta?.name ?? "forecast";
+    const dimSlug = drillDownDim ? `${groupByDim}_${drillDownDim}` : groupByDim;
+    link.href = url;
+    link.download = `${metricSlug}_${dimSlug}_${displayMode}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -231,14 +552,64 @@ export function ForecastGrid({
           <div className="section-title">{metricMeta?.label ?? "Forecast"} matrix</div>
           <div className="section-sub">Arrow IPC + DuckDB roll-up · Click any cell to pre-fill the precision form</div>
         </div>
-        <span className="chip">{rowData.length} cohorts</span>
+        <div className="matrix-head-actions">
+          {onChangeDrillDownDim && availableDrillOptions.length > 0 && (
+            <label className="inline-ctrl">
+              <span className="ctrl-label">Drill-down</span>
+              <select
+                className="select select-sm"
+                value={drillDownDim ?? ""}
+                onChange={(e) => onChangeDrillDownDim(e.target.value || null)}
+                aria-label="Drill-down dimension"
+              >
+                <option value="">None</option>
+                {availableDrillOptions.map((opt) => (
+                  <option key={opt.name} value={opt.name}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {drillDownDim && parentKeys.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={handleToggleAll}
+              disabled={!hasDrillDown}
+            >
+              {allExpanded ? "Collapse all" : "Expand all"}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleExportCsv}
+            disabled={rowData.length === 0}
+            title="Export displayed matrix rows as CSV"
+          >
+            <Download size={13} strokeWidth={1.75} />
+            <span>Export CSV</span>
+          </button>
+          <span className="chip">
+            {parentKeys.length} cohorts{childRowCount > 0 ? ` · ${childRowCount} sub` : ""}
+          </span>
+        </div>
       </div>
       <div className="ag-wrapper">
         <AgGridReact<PivotRow>
           theme={gridTheme}
           rowData={rowData}
           columnDefs={colDefs}
-          defaultColDef={{ sortable: true, resizable: true, flex: 1 }}
+          getRowId={(params) => params.data.__rowId}
+          getRowClass={(params) =>
+            params.data?.__isChild
+              ? "grid-row-child"
+              : hasDrillDown && params.data?.__isParent
+                ? "grid-row-parent"
+                : undefined
+          }
+          defaultColDef={{ sortable: !hasDrillDown, resizable: true, flex: 1 }}
           onCellClicked={handleCellClicked}
           rowHeight={34}
           headerHeight={36}

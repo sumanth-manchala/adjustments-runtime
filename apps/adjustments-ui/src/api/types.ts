@@ -27,6 +27,8 @@ export interface ColumnMeta {
   hierarchy: string | null;
   primary?: boolean;
   polarity?: "higher_is_worse" | "higher_is_better";
+  min_val?: number | null;
+  max_val?: number | null;
 }
 
 export interface SchemaManifest {
@@ -59,18 +61,30 @@ export interface SchemaResponse {
 }
 
 export type OperationType = "multiply" | "add" | "override";
-export type AllocationType = "direct" | "pro_rata";
+export type AllocationType = "direct" | "pro_rata" | "equal" | "weight_col";
 
 export interface AdjustmentRule {
   id: string;
   name: string;
   enabled: boolean;
   filters: Record<string, (string | number)[]>;
+  locked_scopes?: Record<string, (string | number)[]>[];
   target_metric: string;
   operation: OperationType;
   value: number;
   allocation: AllocationType;
+  weight_col?: string | null;
   rationale: string;
+}
+
+export interface CompareSeries {
+  id: string;
+  kind: "draft" | "commit";
+  label: string;
+  color: string;
+  periods: (string | number)[];
+  values: number[];
+  total: number;
 }
 
 export interface EvaluateResponse {

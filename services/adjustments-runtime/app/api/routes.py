@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import csv
+import io
 import json
 import uuid
+import zipfile
 from typing import Any
 
 import pyarrow as pa
@@ -17,6 +20,7 @@ from app.api.schemas import (
     DraftResponse,
     EvaluateRequest,
     EvaluateResponse,
+    ExportPackRequest,
     ModelInfo,
     QueryRequest,
     SaveDraftRequest,
@@ -508,3 +512,123 @@ def list_model_commits(request: Request, model_id: str) -> list[CommitResponse]:
             )
             for r in rows
         ]
+
+
+@router.post("/sessions/{session_id}/export-pack")
+def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest) -> Response:
+    rec = _get_session_or_404(request, session_id)
+    model = request.app.state.registry.get(rec.model_id)
+    if model is None:
+        raise HTTPException(status_code=404, detail=f"Model '{rec.model_id}' not found")
+    worker = request.app.state.worker
+    SessionLocal = request.app.state.session_factory
+
+    metric = body.target_metric or model.primary_metric
+    try:
+        eval_res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules)
+        steps = worker.compute_attribution(
+            rec.model_id,
+            int(rec.snapshot_id),
+            rules=body.rules,
+            target_metric=metric,
+            filters=body.filters,
+        )
+        manifest_schema, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+
+        pivot_cols: list[str] = []
+        for col in body.group_by:
+            if col not in pivot_cols:
+                pivot_cols.append(col)
+        time_col = body.time_axis or (manifest_schema.time_axis.name if manifest_schema.time_axis else None)
+        if not pivot_cols and manifest_schema.dimensions:
+            pivot_cols.append(manifest_schema.dimensions[0].name)
+        if time_col and time_col not in pivot_cols:
+            pivot_cols.append(time_col)
+
+        pivot_tbl = worker.query_pivot(
+            rec.model_id,
+            int(rec.snapshot_id),
+            stack_hash=eval_res.stack_hash,
+            group_by=pivot_cols,
+            filters=body.filters,
+            metrics=[metric],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    summary = {
+        "base_value": steps[0]["value"] if steps else 0.0,
+        "final_value": steps[-1]["value"] if steps else 0.0,
+        "total_delta": steps[-1]["delta"] if steps else 0.0,
+        "rule_count": len([r for r in body.rules if r.enabled]),
+    }
+
+    audit_manifest = {
+        "session_id": rec.id,
+        "model_id": rec.model_id,
+        "model_version": model.version,
+        "snapshot_id": str(rec.snapshot_id),
+        "stack_hash": eval_res.stack_hash,
+        "target_metric": metric,
+        "exported_at": utc_now().isoformat(),
+        "created_by": body.created_by,
+        "name": body.name,
+        "rationale": body.rationale,
+        "filters": body.filters,
+        "summary": summary,
+    }
+
+    rules_json = json.dumps([r.model_dump() for r in body.rules], indent=2)
+
+    waterfall_buf = io.StringIO()
+    wf_writer = csv.writer(waterfall_buf)
+    wf_writer.writerow(["step", "type", "label", "rule_id", "value", "delta"])
+    for idx, step in enumerate(steps, start=1):
+        wf_writer.writerow([
+            idx,
+            step["type"],
+            step["label"],
+            step["rule_id"] or "",
+            step["value"],
+            step["delta"],
+        ])
+
+    matrix_buf = io.StringIO()
+    mx_writer = csv.writer(matrix_buf)
+    col_names = pivot_tbl.column_names
+    mx_writer.writerow(col_names)
+    for row in pivot_tbl.to_pylist():
+        mx_writer.writerow([row.get(c, "") for c in col_names])
+
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("audit_manifest.json", json.dumps(audit_manifest, indent=2))
+        zf.writestr("rules.json", rules_json)
+        zf.writestr("attribution_waterfall.csv", waterfall_buf.getvalue())
+        zf.writestr("cohort_matrix.csv", matrix_buf.getvalue())
+
+    with SessionLocal() as db:
+        db.add(
+            AuditEventRecord(
+                session_id=rec.id,
+                event_type="AUDIT_PACK_EXPORTED",
+                actor=body.created_by,
+                payload_json=json.dumps({
+                    "name": body.name,
+                    "snapshot_id": str(rec.snapshot_id),
+                    "stack_hash": eval_res.stack_hash,
+                    "target_metric": metric,
+                    "summary": summary,
+                }),
+            )
+        )
+        db.commit()
+
+    filename = f"sr11-7-audit-pack-{rec.model_id}-{eval_res.stack_hash}.zip"
+    return Response(
+        content=zip_buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

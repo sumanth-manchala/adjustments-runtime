@@ -51,7 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Arrow-Row-Count"],
+        expose_headers=["X-Arrow-Row-Count", "Content-Disposition"],
     )
     app.include_router(api_router)
     return app

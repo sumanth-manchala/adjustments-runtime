@@ -136,3 +136,14 @@ class CommitResponse(BaseModel):
     rules: list[AdjustmentRule]
     summary: dict[str, Any]
     created_at: datetime
+
+
+class ExportPackRequest(BaseModel):
+    name: str = "Sandbox Audit Pack"
+    rationale: str = ""
+    created_by: str = "modeler"
+    rules: list[AdjustmentRule] = Field(default_factory=list)
+    target_metric: str | None = None
+    group_by: list[str] = Field(default_factory=list)
+    time_axis: str | None = None
+    filters: dict[str, list[Any]] = Field(default_factory=dict)

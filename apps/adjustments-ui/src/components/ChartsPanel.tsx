@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import type { Table } from "apache-arrow";
 import * as echarts from "echarts";
 import { formatMetric, formatPeriodLabel, isDeltaFavorable } from "../api/client";
-import type { AttributionStep, ColumnMeta } from "../api/types";
+import type { AttributionStep, ColumnMeta, CompareSeries } from "../api/types";
 
 interface ChartsPanelProps {
   timeSeriesTable: Table | null;
@@ -10,6 +10,7 @@ interface ChartsPanelProps {
   metricMeta: ColumnMeta | undefined;
   attributionSteps: AttributionStep[];
   theme: "light" | "dark";
+  compareSeries?: CompareSeries[];
 }
 
 function readPalette(theme: "light" | "dark") {
@@ -44,12 +45,15 @@ function readPalette(theme: "light" | "dark") {
       };
 }
 
+const EMPTY_COMPARE: CompareSeries[] = [];
+
 export function ChartsPanel({
   timeSeriesTable,
   timeAxisName,
   metricMeta,
   attributionSteps,
   theme,
+  compareSeries = EMPTY_COMPARE,
 }: ChartsPanelProps) {
   const comboRef = useRef<HTMLDivElement | null>(null);
   const waterfallRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +104,7 @@ export function ChartsPanel({
     const deltaVec = timeSeriesTable.getChild(`${metricMeta.name}_delta`);
     if (!tVec || !baseVec || !adjVec || !deltaVec) return;
 
+    const periodKeys: string[] = [];
     const labels: string[] = [];
     const baseArr: number[] = [];
     const adjArr: number[] = [];
@@ -108,11 +113,53 @@ export function ChartsPanel({
 
     for (let i = 0; i < timeSeriesTable.numRows; i++) {
       const p = tVec.get(i);
-      labels.push(formatPeriodLabel(typeof p === "number" ? p : String(p), timeAxisName));
+      const rawP = typeof p === "number" ? p : String(p);
+      periodKeys.push(String(rawP));
+      labels.push(formatPeriodLabel(rawP, timeAxisName));
       baseArr.push(Number(baseVec.get(i) ?? 0) * mult);
       adjArr.push(Number(adjVec.get(i) ?? 0) * mult);
       deltaArr.push(Number(deltaVec.get(i) ?? 0) * mult);
     }
+
+    const usedNames = new Set<string>(["Base", "Adjusted", "Delta"]);
+    const compareLegendNames: string[] = [];
+    const compareEchartsSeries = compareSeries.map((item, idx) => {
+      let seriesName = item.label;
+      if (usedNames.has(seriesName)) {
+        const withKind = `${item.label} (${item.kind})`;
+        seriesName = usedNames.has(withKind) ? `${item.label} #${idx + 1}` : withKind;
+      }
+      usedNames.add(seriesName);
+      compareLegendNames.push(seriesName);
+
+      const valByKey = new Map<string, number>();
+      for (let j = 0; j < item.periods.length; j++) {
+        const pk = String(item.periods[j]);
+        const v = item.values[j];
+        if (v !== undefined && Number.isFinite(Number(v))) {
+          valByKey.set(pk, Number(v) * mult);
+        }
+      }
+
+      const alignedData = periodKeys.map((pk, pIdx) => {
+        if (valByKey.has(pk)) return valByKey.get(pk)!;
+        const lbl = labels[pIdx];
+        if (valByKey.has(lbl)) return valByKey.get(lbl)!;
+        return null;
+      });
+
+      return {
+        name: seriesName,
+        type: "line" as const,
+        yAxisIndex: 0,
+        data: alignedData,
+        smooth: true,
+        lineStyle: { color: item.color, width: 2, type: "dashed" as const },
+        itemStyle: { color: item.color },
+        symbol: "circle",
+        symbolSize: 5,
+      };
+    });
 
     const unitSuffix = metricMeta.unit === "pct" ? "%" : metricMeta.unit === "usd" ? "M" : "";
 
@@ -127,12 +174,17 @@ export function ChartsPanel({
           textStyle: { color: pal.tipText, fontSize: 12 },
         },
         legend: {
-          data: ["Base", "Adjusted", "Delta"],
+          type: compareSeries.length > 0 ? "scroll" : "plain",
+          data: ["Base", "Adjusted", "Delta", ...compareLegendNames],
           textStyle: { color: pal.label, fontSize: 11 },
+          pageTextStyle: { color: pal.label, fontSize: 10 },
+          pageIconColor: pal.label,
+          pageIconInactiveColor: pal.axis,
           top: 0,
-          left: "center",
+          left: 48,
+          right: 48,
         },
-        grid: { left: 50, right: 44, top: 38, bottom: 24 },
+        grid: { left: 50, right: 44, top: 42, bottom: 24 },
         xAxis: {
           type: "category",
           data: labels,
@@ -180,11 +232,17 @@ export function ChartsPanel({
             lineStyle: { color: pal.delta, width: 1.8 },
             itemStyle: { color: pal.delta },
           },
+          ...compareEchartsSeries,
         ],
       },
       true,
     );
-  }, [timeSeriesTable, timeAxisName, metricMeta, theme]);
+  }, [timeSeriesTable, timeAxisName, metricMeta, theme, compareSeries]);
+
+  useEffect(() => {
+    comboChart.current?.resize();
+    wfChart.current?.resize();
+  }, [compareSeries.length]);
 
   useEffect(() => {
     const chart = wfChart.current;
@@ -219,6 +277,9 @@ export function ChartsPanel({
         running = s.value;
       }
     }
+
+    const denseWf = attributionSteps.length > 5;
+    const veryDenseWf = attributionSteps.length > 6;
 
     chart.setOption(
       {
@@ -268,10 +329,18 @@ export function ChartsPanel({
             color: pal.label,
             fontSize: 10,
             interval: 0,
-            width: 88,
+            width: denseWf ? 46 : 88,
             overflow: "truncate",
             ellipsis: "…",
             margin: 10,
+            formatter: (val: string, idx: number) => {
+              if (!denseWf) return val;
+              const step = attributionSteps[idx];
+              if (!step) return val;
+              if (step.type === "base") return "Base";
+              if (step.type === "total") return "Final";
+              return `#${idx}`;
+            },
           },
           axisLine: { lineStyle: { color: pal.axis } },
         },
@@ -307,6 +376,7 @@ export function ChartsPanel({
               formatter: (p: { dataIndex: number }) => {
                 const s = attributionSteps[p.dataIndex];
                 if (!s) return "";
+                if (veryDenseWf && s.type === "delta") return "";
                 return s.type === "delta" ? formatMetric(s.delta, unit, true) : formatMetric(s.value, unit);
               },
             },
@@ -333,10 +403,42 @@ export function ChartsPanel({
         </span>
       </div>
 
+      {compareSeries.length > 0 && (
+        <div className="compare-strip" aria-label="Compared scenarios summary">
+          {compareSeries.map((item) => {
+            const variance = item.total - finalVal;
+            const varClass =
+              Math.abs(variance) < 1e-6
+                ? ""
+                : isDeltaFavorable(variance, metricMeta?.polarity)
+                  ? "pos"
+                  : "neg";
+            return (
+              <div
+                key={item.id}
+                className="compare-strip-item"
+                title={`${item.kind === "commit" ? "Commit" : "Draft"} · ${item.label}`}
+              >
+                <span className="compare-dot" style={{ backgroundColor: item.color }} />
+                <span className="compare-label">{item.label}</span>
+                <span className="compare-total num">{formatMetric(item.total, metricMeta?.unit)}</span>
+                <span className={`compare-var num ${varClass}`}>
+                  {formatMetric(variance, metricMeta?.unit, true)} vs active
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       <div className="subchart-section">
         <div className="subchart-header">
           <span>Trajectory by period</span>
-          <span className="subchart-hint">Base vs adjusted · Delta line</span>
+          <span className="subchart-hint">
+            {compareSeries.length > 0
+              ? `Base vs adjusted · ${compareSeries.length} compared`
+              : "Base vs adjusted · Delta line"}
+          </span>
         </div>
         <div ref={comboRef} className="chart-canvas-sm" />
       </div>

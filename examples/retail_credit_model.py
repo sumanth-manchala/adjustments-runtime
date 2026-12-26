@@ -37,18 +37,22 @@ class RetailCreditModel(AdjustmentModel):
             tag_field(
                 "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="start_balance",
+                min_val=0.0, max_val=0.99,
             ),
             tag_field(
                 "lgd", pa.float64(), role="input_metric", label="LGD",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="default_balance",
+                min_val=0.0, max_val=1.0,
             ),
             tag_field(
                 "prepay_rate", pa.float64(), role="input_metric", label="Prepay Rate",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="start_balance",
+                min_val=0.0, max_val=0.99,
             ),
             tag_field(
                 "nco_overlay", pa.float64(), role="input_metric", label="NCO Overlay ($M)",
                 editable=True, unit="usd", agg="sum", weight_col="nco_weight",
+                min_val=-200.0, max_val=200.0,
             ),
             # Computed output metrics
             tag_field("start_balance", pa.float64(), role="output_metric", label="Start Balance ($M)", unit="usd", agg="sum"),
@@ -87,7 +91,13 @@ class RetailCreditModel(AdjustmentModel):
             "prepay_rate": "q0_balance",
             "nco_overlay": "nco_weight",
         }
-        adj = apply_rules_to_dataframe(df, rules, allowed_metrics=allowed, weight_cols=weight_cols)
+        adj = apply_rules_to_dataframe(
+            df,
+            rules,
+            allowed_metrics=allowed,
+            weight_cols=weight_cols,
+            bounds=self.metric_bounds(),
+        )
 
         # Clip rates to valid economic bounds
         adj["pd"] = adj["pd"].clip(0.0, 0.99)

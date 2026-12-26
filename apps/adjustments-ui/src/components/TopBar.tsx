@@ -1,4 +1,4 @@
-import { Loader2, Moon, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
+import { Download, GitCompareArrows, Loader2, Moon, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
 import type { SessionResponse } from "../api/types";
 
 interface TopBarProps {
@@ -15,6 +15,10 @@ interface TopBarProps {
   onRedo: () => void;
   onReset: () => void;
   onOpenPublish: () => void;
+  compareCount?: number;
+  onOpenCompare?: () => void;
+  onExportPack?: () => void;
+  exportingPack?: boolean;
 }
 
 export function TopBar({
@@ -31,7 +35,12 @@ export function TopBar({
   onRedo,
   onReset,
   onOpenPublish,
+  compareCount = 0,
+  onOpenCompare,
+  onExportPack,
+  exportingPack = false,
 }: TopBarProps) {
+  const isReady = session?.status === "READY";
   const renderStatus = () => {
     if (!session) return null;
     if (session.status === "READY") {
@@ -90,10 +99,39 @@ export function TopBar({
             {theme === "light" ? <Moon size={14} strokeWidth={1.75} /> : <Sun size={14} strokeWidth={1.75} />}
           </button>
         </div>
+        {onOpenCompare && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenCompare}
+            disabled={!isReady}
+            title="Compare drafts and published commits side-by-side"
+          >
+            <GitCompareArrows size={13} strokeWidth={1.75} />
+            <span>Compare</span>
+            {compareCount > 0 && <span className="topbar-badge num">{compareCount}</span>}
+          </button>
+        )}
+        {onExportPack && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onExportPack}
+            disabled={!isReady || exportingPack}
+            title="Download SR 11-7 audit evidence pack (.zip)"
+          >
+            {exportingPack ? (
+              <Loader2 size={13} className="spin" />
+            ) : (
+              <Download size={13} strokeWidth={1.75} />
+            )}
+            <span>{exportingPack ? "Exporting…" : "Export pack"}</span>
+          </button>
+        )}
         <button
           className="btn btn-primary"
           onClick={onOpenPublish}
-          disabled={session?.status !== "READY"}
+          disabled={!isReady}
         >
           Review &amp; publish ({ruleCount})
         </button>

@@ -63,8 +63,10 @@ While built for FP&A rather than Fed CCAR exercises, two UX patterns from Anapla
 | **Direct Visual Curve Shaping (Graph UI)** | **Yes** (SVG handles + shapers) | No (forms/grids) | No (pivots/charts) | No (forms/grids) | Partial (QRM curves) | Limited |
 | **Keyboard / Grid Parity + Inline Math** | **Yes** (AG Grid + Precision Form) | **Yes** (grids) | **Yes** (pivots) | **Yes** (grids) | **Yes** (grids) | **Yes** (grids) |
 | **Stateful Recursive Multi-Quarter Re-run** | **Yes** (full Python re-eval) | **Yes** (batch/CAS) | Limited (aggregations) | Batch | **Yes** (QRM/OFSAA) | Limited |
-| **Top-Down Allocation (`pro_rata` / `equal`)** | `pro_rata` only | **Proportional + Even** | Custom measures | **Yes** | **Yes** | **Breakback + Hold/Lock** |
-| **Side-by-Side Multi-Draft / Branch Diff** | Single active stack vs. Base | **Yes** | **Best-in-class** | **Yes** | **Yes** | **Best-in-class** (Pigment) |
+| **Top-Down Allocation (`pro_rata` / `equal` / `weight_col`) + Hold/Lock** | **Yes** (`pro_rata`, `equal`, `weight_col` + period locks) | **Proportional + Even** | Custom measures | **Yes** | **Yes** | **Breakback + Hold/Lock** |
+| **Side-by-Side Multi-Draft / Branch Diff** | **Yes** (up to 2 drafts/commits vs. Base & Active) | **Yes** | **Best-in-class** | **Yes** | **Yes** | **Best-in-class** (Pigment) |
+| **Interactive Hierarchy Tree Drill-Down** | **Yes** (collapsible parent/child AG Grid + DuckDB roll-ups) | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
+| **Economic Bounds & Auditor Pack Export** | **Yes** (Arrow `min_val`/`max_val`, Excel paste, SR 11-7 `.zip`) | **Yes** | Custom | **Yes** | **Yes** | Partial |
 | **SR 11-7 Attribution Waterfall** | **Yes** (live cumulative bridge) | **Yes** | Custom widget | **Yes** | **Yes** | Custom chart |
 | **Maker-Checker RBAC & Memo Attachments** | Planned (Phase 2) | **Yes** | Via custom app | **Best-in-class** | **Yes** | Basic workflow |
 | **Scenario Probability Weighting (CECL/IFRS 9)** | Not yet | **Yes** | Custom measure | **Best-in-class** | **Yes** | Custom formula |
@@ -92,19 +94,19 @@ No single open-source project currently delivers a generic CCAR post-model adjus
 
 Synthesizing the strongest capabilities from SAS, Atoti, Moody's, QRM/OFSAA/OneSumX, and Anaplan/Pigment gives **12 concrete, high-leverage improvements** for `adjustments-runtime`:
 
-### Phase 1.5 — High-Impact UX & Modeling Quick Wins
-1. **Side-by-Side Draft & Commit Comparison *(inspired by Atoti & Pigment)***
-   - Add a multi-select **Compare** selector in Curve Studio so modelers can overlay *Base* + *Active Sandbox* + *Saved Draft A* + *Published Commit #041* simultaneously on the trajectory chart and AG Grid with automatic variance columns.
-2. **Hold / Lock Cells & Allocation Modes *(inspired by Anaplan Breakback & SAS Summarize and Adjust)***
-   - Allow locking individual quarters or cohorts (`locked_scopes` on `AdjustmentRule`) before dragging a curve or applying a top-down overlay so deltas distribute only across unlocked cells.
-   - Extend `allocation` beyond `"pro_rata"` to support `"equal"` (even split) and custom weight-column allocation.
-3. **Interactive Hierarchy Tree Drill-Down in AG Grid *(activates existing `ColumnMeta.hierarchy`)***
-   - `adjust-sdk` already carries a `hierarchy` metadata slot; expose collapsible tree rows (e.g., `Portfolio → Product → FICO` or `Region → State`) with exact weighted-average roll-ups at every parent level.
-4. **Goal-Seek Solver & Excel / Auditor Pack Import-Export**
-   - **Goal-Seek:** Let a modeler type a target 9Q output (e.g., *"Solve Auto PD multiplier so 9Q NCO = \$300.0M"*) and run a fast 1D root-finder against the warm sidecar.
-   - **Paste / Export:** Support pasting a 9-quarter adjustment vector directly from Excel and exporting a single **SR 11-7 Auditor Pack** (JSON rules + CSV/Excel attribution waterfall + Iceberg `snapshot_id` & `stack_hash`).
-5. **Economic Guardrails & Bounds in Arrow Metadata *(inspired by OneSumX)***
-   - Add optional `min_val` / `max_val` (e.g., `0.0 <= pd <= 1.0`, `0.0 <= lgd <= 1.0`) to `tag_field(...)` and enforce them in both `apply_rules_to_dataframe()` and the Curve Studio SVG drag clamps / Precision Form validation.
+### Phase 1.5 — High-Impact UX & Modeling Quick Wins *(Implemented, excluding Goal-Seek)*
+1. **[Shipped] Side-by-Side Draft & Commit Comparison *(inspired by Atoti & Pigment)***
+   - Multi-select **Compare** modal in Curve Studio overlays up to 2 saved Drafts or published Commits alongside *Base* and *Active Sandbox* on the Output Trajectory chart with a summary variance strip.
+2. **[Shipped] Hold / Lock Cells & Allocation Modes *(inspired by Anaplan Breakback & SAS Summarize and Adjust)***
+   - Period lock chips (and right-click/`L` key on SVG handles) freeze selected periods via `locked_scopes` so curve shapers and top-down overlays distribute 100% of deltas only across unlocked cells.
+   - `AdjustmentRule.allocation` supports `"direct"`, `"pro_rata"`, `"equal"` (even split), and `"weight_col"` (proportional to any numeric weight column).
+3. **[Shipped] Interactive Hierarchy Tree Drill-Down in AG Grid**
+   - Collapsible parent/child tree rows (`▸` / `▾`, Expand/Collapse all) backed by parallel DuckDB weighted-average parent and child Arrow queries, plus one-click CSV matrix export.
+4. **[Shipped] Excel / CSV Vector Paste & SR 11-7 Auditor Pack Export** *(Goal-Seek intentionally deferred)*
+   - **Paste vector:** Paste tab/comma/newline vectors from Excel straight onto Curve Studio with live per-period preview (respecting locked periods and economic bounds).
+   - **SR 11-7 Auditor Pack (`POST /api/sessions/{id}/export-pack`):** One-click `.zip` export bundling `audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, and `cohort_matrix.csv` pinned to Iceberg `snapshot_id` and `stack_hash`.
+5. **[Shipped] Economic Guardrails & Bounds in Arrow Metadata *(inspired by OneSumX)***
+   - `tag_field(..., min_val=..., max_val=...)` propagates through `SchemaManifest` to clamp `apply_rules_to_dataframe()`, SVG drag handles, keyboard nudges, vector paste, and Precision Form overrides.
 
 ### Phase 2 — Enterprise SR 11-7 Governance & Auditability
 6. **Maker-Checker Approval Workflow & RBAC *(inspired by Moody's & OFSAA)***

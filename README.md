@@ -174,6 +174,7 @@ You can also persist custom defaults (`STORAGE_MODE`, `PGPORT`, `DATABASE_URL`, 
 | `GET` | `/api/models/{model_id}/drafts` | `application/json` | Lists saved WIP drafts for a model. |
 | `DELETE` | `/api/drafts/{draft_id}` | `application/json` | Deletes a WIP draft. |
 | `POST` | `/api/sessions/{id}/commit` | `application/json` | Publishes an immutable `AdjustmentSetRecord` + `AuditEventRecord` pinned to Iceberg `snapshot_id` and `stack_hash`. |
+| `POST` | `/api/sessions/{id}/export-pack` | `application/zip` | Downloads an SR 11-7 Auditor Pack (`audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`) pinned to `snapshot_id` and `stack_hash`. |
 | `GET` | `/api/models/{model_id}/commits` | `application/json` | Lists published SR 11-7 commits for a model (latest 50). |
 
 ---
@@ -237,7 +238,9 @@ What the test suite verifies:
 - `scenario_axis` discovery (`scenario` on Retail, `macro_scenario` on CRE) and multi-`time_axis` (`quarter` + `projection_year`)
 - Arrow IPC queries grouped by both integer (`quarter`) and string (`projection_year`: `Y1`, `Y2`, `Y3`) time axes
 - Recursive 9-quarter cascade (`PD` shock in Q2 reduces surviving Q3 `start_balance` and increases Q1 `acl`)
-- Top-down `pro_rata` allocation reconciling to the exact overlay total
+- Top-down `pro_rata`, `equal`, and `weight_col` allocations with `locked_scopes` cell holds reconciling to the exact overlay total across unlocked rows
+- Arrow metadata economic bounds (`min_val`, `max_val`) exposure and automatic clamping
+- SR 11-7 Auditor Pack `.zip` export (`audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`)
 - Attribution waterfall reconciliation (`base + sum(deltas) == final`)
 - Mutable Draft lifecycle (`create → update → list → delete`) and immutable SR 11-7 commit persistence
 - Strict column validation (rejecting unknown columns with HTTP `400`)

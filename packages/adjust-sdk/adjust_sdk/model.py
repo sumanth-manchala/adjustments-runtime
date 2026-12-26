@@ -31,6 +31,15 @@ class AdjustmentModel(ABC):
     def manifest(self) -> SchemaManifest:
         return extract_schema_manifest(self.describe())
 
+    def metric_bounds(self) -> dict[str, tuple[float | None, float | None]]:
+        """Return economic (min_val, max_val) bounds declared in Arrow schema metadata."""
+        manifest = self.manifest()
+        return {
+            col.name: (col.min_val, col.max_val)
+            for col in manifest.columns.values()
+            if col.min_val is not None or col.max_val is not None
+        }
+
     @abstractmethod
     def evaluate(
         self,

@@ -131,6 +131,35 @@ export const api = {
 
   listCommits: (modelId: string) =>
     jsonFetch<CommitResponse[]>(`/api/models/${modelId}/commits`),
+
+  exportAuditPack: async (
+    sessionId: string,
+    payload: {
+      name?: string;
+      rationale?: string;
+      created_by?: string;
+      rules: AdjustmentRule[];
+      target_metric: string;
+      group_by?: string[];
+      time_axis?: string;
+      filters: Record<string, (string | number)[]>;
+    },
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const res = await fetch(`/api/sessions/${sessionId}/export-pack`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Audit pack export failed (${res.status}): ${text}`);
+    }
+    const disp = res.headers.get("Content-Disposition") ?? "";
+    const match = disp.match(/filename="?([^"]+)"?/);
+    const filename = match?.[1] ?? `sr11-7-audit-pack-${sessionId}.zip`;
+    const blob = await res.blob();
+    return { blob, filename };
+  },
 };
 
 export function formatPeriodLabel(val: string | number, timeAxisName: string): string {

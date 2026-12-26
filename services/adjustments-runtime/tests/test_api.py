@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import csv
 import io
+import json
+import zipfile
 
 import pyarrow as pa
 import pyarrow.ipc as pa_ipc
 import pytest
 from fastapi.testclient import TestClient
 
+from adjust_sdk import AdjustmentRule, canonical_rules_hash
 from app.config import get_settings
 from app.main import create_app
 from examples.seed_iceberg import seed_all
@@ -345,3 +349,330 @@ def test_invalid_column_rejected(client: TestClient):
         json={"group_by": ["nonexistent_col"], "filters": {}},
     )
     assert q_r.status_code == 400
+
+
+def test_schema_economic_bounds_and_clamping(client: TestClient):
+    # Verify min_val / max_val metadata exposed across all 3 models
+    expected_bounds = {
+        "retail_credit_9q": {
+            "pd": (0.0, 0.99),
+            "lgd": (0.0, 1.0),
+            "prepay_rate": (0.0, 0.99),
+            "nco_overlay": (-200.0, 200.0),
+        },
+        "cre_stress_9q": {
+            "pd": (0.0, 0.95),
+            "lgd": (0.0, 0.95),
+            "noi_haircut": (0.0, 0.90),
+            "loss_overlay": (-200.0, 200.0),
+        },
+        "ppnr_9q": {
+            "deposit_beta": (0.0, 1.0),
+            "loan_yield": (0.0, 0.30),
+            "fee_multiplier": (0.25, 2.50),
+            "opex_overlay": (-250.0, 250.0),
+        },
+    }
+
+    sessions: dict[str, str] = {}
+    for model_id, bounds_map in expected_bounds.items():
+        sid = client.post("/api/sessions", json={"model_id": model_id}).json()["session_id"]
+        sessions[model_id] = sid
+        schema = client.get(f"/api/sessions/{sid}/schema").json()
+        cols = schema["manifest"]["columns"]
+        for metric, (lo, hi) in bounds_map.items():
+            assert cols[metric]["min_val"] == lo
+            assert cols[metric]["max_val"] == hi
+
+    # Retail: override pd above 0.99 and nco_overlay below -200.0 -> clamped in SDK
+    retail_sid = sessions["retail_credit_9q"]
+    clamp_rules = [
+        {
+            "id": "b1",
+            "name": "Extreme PD Override",
+            "enabled": True,
+            "filters": {
+                "scenario": ["Severely Adverse"],
+                "product": ["Auto"],
+                "fico_band": ["<660"],
+                "vintage": ["2024"],
+                "region": ["West"],
+                "quarter": [1],
+            },
+            "target_metric": "pd",
+            "operation": "override",
+            "value": 5.0,
+            "allocation": "direct",
+        },
+        {
+            "id": "b2",
+            "name": "Extreme Negative Overlay",
+            "enabled": True,
+            "filters": {
+                "scenario": ["Severely Adverse"],
+                "product": ["Auto"],
+                "fico_band": ["<660"],
+                "vintage": ["2024"],
+                "region": ["West"],
+                "quarter": [1],
+            },
+            "target_metric": "nco_overlay",
+            "operation": "override",
+            "value": -999.0,
+            "allocation": "direct",
+        },
+    ]
+    q_r = client.post(
+        f"/api/sessions/{retail_sid}/query",
+        json={
+            "rules": clamp_rules,
+            "group_by": ["quarter"],
+            "filters": {
+                "scenario": ["Severely Adverse"],
+                "product": ["Auto"],
+                "fico_band": ["<660"],
+                "vintage": ["2024"],
+                "region": ["West"],
+                "quarter": [1],
+            },
+            "metrics": ["pd", "nco_overlay"],
+        },
+    )
+    assert q_r.status_code == 200
+    df = _parse_arrow(q_r.content).to_pandas()
+    assert abs(df["pd_adj"].iloc[0] - 0.99) < 1e-9
+    assert abs(df["nco_overlay_adj"].iloc[0] - (-200.0)) < 1e-9
+
+    # PPNR: override fee_multiplier below 0.25 -> clamped to 0.25; loan_yield to 0.28 stays 0.28 (<= 0.30)
+    ppnr_sid = sessions["ppnr_9q"]
+    ppnr_rules = [
+        {
+            "id": "p1",
+            "name": "Fee Multiplier Floor Test",
+            "enabled": True,
+            "filters": {"scenario": ["Baseline"], "quarter": [1]},
+            "target_metric": "fee_multiplier",
+            "operation": "override",
+            "value": 0.05,
+            "allocation": "direct",
+        },
+        {
+            "id": "p2",
+            "name": "Loan Yield Within Upper Bound",
+            "enabled": True,
+            "filters": {"scenario": ["Baseline"], "quarter": [1]},
+            "target_metric": "loan_yield",
+            "operation": "override",
+            "value": 0.28,
+            "allocation": "direct",
+        },
+    ]
+    pq_r = client.post(
+        f"/api/sessions/{ppnr_sid}/query",
+        json={
+            "rules": ppnr_rules,
+            "group_by": ["quarter"],
+            "filters": {"scenario": ["Baseline"], "quarter": [1]},
+            "metrics": ["fee_multiplier", "loan_yield"],
+        },
+    )
+    assert pq_r.status_code == 200
+    pdf = _parse_arrow(pq_r.content).to_pandas()
+    assert abs(pdf["fee_multiplier_adj"].iloc[0] - 0.25) < 1e-9
+    assert abs(pdf["loan_yield_adj"].iloc[0] - 0.28) < 1e-9
+
+
+def test_locked_scopes_and_allocation_modes(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "retail_credit_9q"}).json()
+    sid = sess["session_id"]
+
+    # Hash changes when locked_scopes or weight_col change
+    base_rule = AdjustmentRule(
+        id="h1",
+        name="Overlay",
+        filters={"scenario": ["Severely Adverse"], "product": ["Mortgage"]},
+        target_metric="nco_overlay",
+        operation="add",
+        value=30.0,
+        allocation="pro_rata",
+    )
+    locked_rule = base_rule.model_copy(update={"locked_scopes": [{"quarter": [1, 2]}]})
+    weighted_rule = base_rule.model_copy(update={"allocation": "weight_col", "weight_col": "q0_balance"})
+    assert canonical_rules_hash([base_rule]) != canonical_rules_hash([locked_rule])
+    assert canonical_rules_hash([base_rule]) != canonical_rules_hash([weighted_rule])
+
+    # 1) pro_rata with Q1 & Q2 locked: Q1 & Q2 deltas == 0, unlocked Q3..Q9 sum to exact +$36M
+    total_delta = 36.0
+    for mode, extra in [
+        ("pro_rata", {}),
+        ("equal", {}),
+        ("weight_col", {"weight_col": "q0_balance"}),
+    ]:
+        rule = {
+            "id": f"lock-{mode}",
+            "name": f"Mortgage Overlay ({mode})",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Mortgage"]},
+            "locked_scopes": [{"quarter": [1, 2]}],
+            "target_metric": "nco_overlay",
+            "operation": "add",
+            "value": total_delta,
+            "allocation": mode,
+            **extra,
+        }
+        q_r = client.post(
+            f"/api/sessions/{sid}/query",
+            json={
+                "rules": [rule],
+                "group_by": ["quarter"],
+                "filters": {"scenario": ["Severely Adverse"], "product": ["Mortgage"]},
+                "metrics": ["nco_overlay", "nco"],
+            },
+        )
+        assert q_r.status_code == 200
+        df = _parse_arrow(q_r.content).to_pandas().sort_values("quarter").reset_index(drop=True)
+
+        locked_df = df[df["quarter"].isin([1, 2])]
+        unlocked_df = df[~df["quarter"].isin([1, 2])]
+
+        assert (locked_df["nco_overlay_delta"].abs() < 1e-9).all()
+        assert (locked_df["nco_delta"].abs() < 1e-9).all()
+        assert abs(unlocked_df["nco_overlay_delta"].sum() - total_delta) < 1e-6
+        assert abs(unlocked_df["nco_delta"].sum() - total_delta) < 1e-6
+
+        if mode == "equal":
+            # Every unlocked quarter has identical row count, so each unlocked quarter gets equal share (36/7)
+            expected_per_q = total_delta / 7.0
+            for val in unlocked_df["nco_overlay_delta"].tolist():
+                assert abs(val - expected_per_q) < 1e-6
+
+    # 2) All matching rows locked -> safe no-op with 0 delta
+    all_locked_rule = {
+        "id": "lock-all",
+        "name": "Fully Locked",
+        "enabled": True,
+        "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"], "quarter": [1]},
+        "locked_scopes": [{"quarter": [1]}],
+        "target_metric": "nco_overlay",
+        "operation": "add",
+        "value": 50.0,
+        "allocation": "pro_rata",
+    }
+    q_noop = client.post(
+        f"/api/sessions/{sid}/query",
+        json={
+            "rules": [all_locked_rule],
+            "group_by": [],
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"], "quarter": [1]},
+            "metrics": ["nco_overlay", "nco"],
+        },
+    )
+    assert q_noop.status_code == 200
+    noop_df = _parse_arrow(q_noop.content).to_pandas()
+    assert abs(noop_df["nco_overlay_delta"].iloc[0]) < 1e-9
+    assert abs(noop_df["nco_delta"].iloc[0]) < 1e-9
+
+
+def test_export_sr11_7_audit_pack_zip(client: TestClient):
+    sess = client.post("/api/sessions", json={"model_id": "retail_credit_9q"}).json()
+    sid = sess["session_id"]
+
+    rules = [
+        {
+            "id": "exp1",
+            "name": "Auto PD +15%",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Auto"]},
+            "target_metric": "pd",
+            "operation": "multiply",
+            "value": 1.15,
+            "allocation": "direct",
+            "rationale": "Stress calibration",
+        },
+        {
+            "id": "exp2",
+            "name": "Mortgage Q3-Q9 Overlay +$20M (Q1-Q2 locked)",
+            "enabled": True,
+            "filters": {"scenario": ["Severely Adverse"], "product": ["Mortgage"]},
+            "locked_scopes": [{"quarter": [1, 2]}],
+            "target_metric": "nco_overlay",
+            "operation": "add",
+            "value": 20.0,
+            "allocation": "pro_rata",
+            "rationale": "Management judgment",
+        },
+    ]
+
+    resp = client.post(
+        f"/api/sessions/{sid}/export-pack",
+        json={
+            "name": "CCAR Q4 SR 11-7 Package",
+            "rationale": "Submitted to MRM Committee",
+            "created_by": "qa-auditor",
+            "rules": rules,
+            "target_metric": "nco",
+            "group_by": ["product"],
+            "time_axis": "quarter",
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.headers["content-type"] == "application/zip"
+    cd = resp.headers["content-disposition"]
+    assert 'attachment; filename="sr11-7-audit-pack-retail_credit_9q-' in cd
+    assert cd.endswith('.zip"')
+
+    with zipfile.ZipFile(io.BytesIO(resp.content), "r") as zf:
+        names = set(zf.namelist())
+        assert names == {
+            "audit_manifest.json",
+            "rules.json",
+            "attribution_waterfall.csv",
+            "cohort_matrix.csv",
+        }
+
+        manifest = json.loads(zf.read("audit_manifest.json").decode("utf-8"))
+        assert manifest["session_id"] == sid
+        assert manifest["model_id"] == "retail_credit_9q"
+        assert manifest["model_version"] == "2026.Q4"
+        assert manifest["snapshot_id"] == sess["snapshot_id"]
+        assert manifest["target_metric"] == "nco"
+        assert manifest["created_by"] == "qa-auditor"
+        assert manifest["name"] == "CCAR Q4 SR 11-7 Package"
+        assert manifest["rationale"] == "Submitted to MRM Committee"
+        assert manifest["filters"] == {"scenario": ["Severely Adverse"]}
+        assert manifest["summary"]["rule_count"] == 2
+        assert manifest["summary"]["total_delta"] > 0
+        assert f"sr11-7-audit-pack-retail_credit_9q-{manifest['stack_hash']}.zip" in cd
+
+        rules_out = json.loads(zf.read("rules.json").decode("utf-8"))
+        assert len(rules_out) == 2
+        assert rules_out[1]["locked_scopes"] == [{"quarter": [1, 2]}]
+
+        wf_rows = list(csv.DictReader(io.StringIO(zf.read("attribution_waterfall.csv").decode("utf-8"))))
+        assert len(wf_rows) == 4  # Base, exp1, exp2, Final
+        assert [r["type"] for r in wf_rows] == ["base", "delta", "delta", "total"]
+        base_v = float(wf_rows[0]["value"])
+        deltas_v = sum(float(r["delta"]) for r in wf_rows if r["type"] == "delta")
+        final_v = float(wf_rows[-1]["value"])
+        assert abs((base_v + deltas_v) - final_v) < 1e-4
+
+        mx_rows = list(csv.DictReader(io.StringIO(zf.read("cohort_matrix.csv").decode("utf-8"))))
+        assert len(mx_rows) == 27  # 3 products x 9 quarters
+        assert {"product", "quarter", "nco_base", "nco_adj", "nco_delta", "nco_delta_pct"}.issubset(
+            set(mx_rows[0].keys())
+        )
+
+    # Also verify fallback when group_by and time_axis are omitted -> [first_dim, primary_time_axis]
+    resp_fallback = client.post(
+        f"/api/sessions/{sid}/export-pack",
+        json={
+            "rules": rules,
+            "filters": {"scenario": ["Severely Adverse"]},
+        },
+    )
+    assert resp_fallback.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp_fallback.content), "r") as zf:
+        mx_fb = list(csv.DictReader(io.StringIO(zf.read("cohort_matrix.csv").decode("utf-8"))))
+        assert len(mx_fb) == 27
+        assert "product" in mx_fb[0] and "quarter" in mx_fb[0]

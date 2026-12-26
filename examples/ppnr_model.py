@@ -41,22 +41,22 @@ class PpnrModel(AdjustmentModel):
             tag_field(
                 "deposit_beta", pa.float64(), role="input_metric", label="Deposit Beta",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="deposit_balance",
-                polarity="higher_is_worse",
+                polarity="higher_is_worse", min_val=0.0, max_val=1.0,
             ),
             tag_field(
                 "loan_yield", pa.float64(), role="input_metric", label="Loan Yield (Ann.)",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="earning_assets",
-                polarity="higher_is_better",
+                polarity="higher_is_better", min_val=0.0, max_val=0.30,
             ),
             tag_field(
                 "fee_multiplier", pa.float64(), role="input_metric", label="Fee Income Multiplier",
                 editable=True, unit="ratio", agg="weighted_avg", weight_col="base_fee_income",
-                polarity="higher_is_better",
+                polarity="higher_is_better", min_val=0.25, max_val=2.50,
             ),
             tag_field(
                 "opex_overlay", pa.float64(), role="input_metric", label="OpEx Overlay ($M)",
                 editable=True, unit="usd", agg="sum", weight_col="opex_weight",
-                polarity="higher_is_worse",
+                polarity="higher_is_worse", min_val=-250.0, max_val=250.0,
             ),
             # Output metrics (earnings side: higher NII/Fees/PPNR = favorable)
             tag_field(
@@ -106,11 +106,17 @@ class PpnrModel(AdjustmentModel):
             "fee_multiplier": "base_fee_income",
             "opex_overlay": "opex_weight",
         }
-        adj = apply_rules_to_dataframe(df, rules, allowed_metrics=allowed, weight_cols=weight_cols)
+        adj = apply_rules_to_dataframe(
+            df,
+            rules,
+            allowed_metrics=allowed,
+            weight_cols=weight_cols,
+            bounds=self.metric_bounds(),
+        )
 
-        deposit_beta = adj["deposit_beta"].clip(0.0, 1.25).to_numpy(dtype=np.float64)
-        loan_yield = adj["loan_yield"].clip(0.0, 0.25).to_numpy(dtype=np.float64)
-        fee_mult = adj["fee_multiplier"].clip(0.0, 3.0).to_numpy(dtype=np.float64)
+        deposit_beta = adj["deposit_beta"].clip(0.0, 1.0).to_numpy(dtype=np.float64)
+        loan_yield = adj["loan_yield"].clip(0.0, 0.30).to_numpy(dtype=np.float64)
+        fee_mult = adj["fee_multiplier"].clip(0.25, 2.50).to_numpy(dtype=np.float64)
         opex_overlay = adj["opex_overlay"].to_numpy(dtype=np.float64)
 
         earning_assets = adj["earning_assets"].to_numpy(dtype=np.float64)

@@ -37,18 +37,22 @@ class CreLossModel(AdjustmentModel):
             tag_field(
                 "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="ead",
+                min_val=0.0, max_val=0.95,
             ),
             tag_field(
                 "lgd", pa.float64(), role="input_metric", label="Base LGD",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="default_ead",
+                min_val=0.0, max_val=0.95,
             ),
             tag_field(
                 "noi_haircut", pa.float64(), role="input_metric", label="NOI Haircut",
                 editable=True, unit="pct", agg="weighted_avg", weight_col="ead",
+                min_val=0.0, max_val=0.90,
             ),
             tag_field(
                 "loss_overlay", pa.float64(), role="input_metric", label="Loss Overlay ($M)",
                 editable=True, unit="usd", agg="sum", weight_col="el_weight",
+                min_val=-200.0, max_val=200.0,
             ),
             # Computed output metrics
             tag_field("ead", pa.float64(), role="output_metric", label="Exposure at Default ($M)", unit="usd", agg="sum"),
@@ -78,7 +82,13 @@ class CreLossModel(AdjustmentModel):
             "noi_haircut": "ead",
             "loss_overlay": "el_weight",
         }
-        adj = apply_rules_to_dataframe(df, rules, allowed_metrics=allowed, weight_cols=weight_cols)
+        adj = apply_rules_to_dataframe(
+            df,
+            rules,
+            allowed_metrics=allowed,
+            weight_cols=weight_cols,
+            bounds=self.metric_bounds(),
+        )
 
         pd_col = adj["pd"].clip(0.0, 0.95).to_numpy(dtype=np.float64)
         lgd_base = adj["lgd"].clip(0.0, 0.95).to_numpy(dtype=np.float64)

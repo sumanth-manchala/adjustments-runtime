@@ -41,6 +41,8 @@ class ColumnMeta(BaseModel):
     hierarchy: str | None = None
     primary: bool = False
     polarity: PolarityType = "higher_is_worse"
+    min_val: float | None = None
+    max_val: float | None = None
 
 
 class SchemaManifest(BaseModel):
@@ -70,6 +72,8 @@ def tag_field(
     hierarchy: str | None = None,
     primary: bool = False,
     polarity: PolarityType | None = None,
+    min_val: float | None = None,
+    max_val: float | None = None,
 ) -> pa.Field:
     """Create a PyArrow Field annotated with UTF-8 platform semantics metadata."""
     meta: dict[bytes, bytes] = {
@@ -88,6 +92,10 @@ def tag_field(
         meta[b"hierarchy"] = hierarchy.encode("utf-8")
     if polarity is not None:
         meta[b"polarity"] = polarity.encode("utf-8")
+    if min_val is not None:
+        meta[b"min_val"] = str(float(min_val)).encode("utf-8")
+    if max_val is not None:
+        meta[b"max_val"] = str(float(max_val)).encode("utf-8")
     return pa.field(name, arrow_type, nullable=True, metadata=meta)
 
 
@@ -100,6 +108,15 @@ def _decode_meta(raw: dict[bytes, bytes] | None) -> dict[str, str]:
         val = v.decode("utf-8") if isinstance(v, bytes) else str(v)
         decoded[key] = val
     return decoded
+
+
+def _parse_float(raw: str | None) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
 
 
 def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
@@ -135,6 +152,8 @@ def extract_schema_manifest(schema: pa.Schema) -> SchemaManifest:
                 if meta.get("polarity") == "higher_is_better"
                 else "higher_is_worse"
             ),
+            min_val=_parse_float(meta.get("min_val")),
+            max_val=_parse_float(meta.get("max_val")),
         )
         manifest.columns[col.name] = col
         if role == "scenario_axis":

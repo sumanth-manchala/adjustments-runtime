@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, EyeOff, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowDown, ArrowUp, Eye, EyeOff, Lock, Plus, Trash2 } from "lucide-react";
 import { formatPeriodLabel } from "../api/client";
 import type {
   AdjustmentRule,
   AllocationType,
+  ColumnMeta,
   OperationType,
   SchemaResponse,
 } from "../api/types";
@@ -19,6 +20,59 @@ interface RulesSidebarProps {
   onDeleteRule: (id: string) => void;
   onClearRules: () => void;
   quickDraft: { dim: string; value: string; period: string | number | null } | null;
+}
+
+function formatBoundValue(value: number, unit: string | null | undefined): string {
+  if (unit === "pct") {
+    return `${(value * 100).toFixed(1)}%`;
+  }
+  if (unit === "usd") {
+    const sign = value < 0 ? "-" : "";
+    const abs = Math.abs(value);
+    return `${sign}$${abs.toLocaleString("en-US", { maximumFractionDigits: 1 })}M`;
+  }
+  if (unit === "bps") {
+    return `${value.toFixed(0)} bps`;
+  }
+  return value.toLocaleString("en-US", { maximumFractionDigits: 3 });
+}
+
+function formatAllocationTag(rule: AdjustmentRule): string | null {
+  if (rule.operation !== "add" || rule.allocation === "direct") return null;
+  if (rule.allocation === "pro_rata") return "pro-rata";
+  if (rule.allocation === "equal") return "equal";
+  if (rule.allocation === "weight_col") {
+    return rule.weight_col ? `weight: ${rule.weight_col}` : "weight col";
+  }
+  return rule.allocation;
+}
+
+function formatLockedScopesSummary(
+  lockedScopes: Record<string, (string | number)[]>[],
+  timeAxisNames: Set<string>,
+): string {
+  const keys = new Set<string>();
+  for (const scope of lockedScopes) {
+    for (const k of Object.keys(scope)) keys.add(k);
+  }
+  if (keys.size === 1) {
+    const [onlyKey] = Array.from(keys);
+    const isTime = timeAxisNames.has(onlyKey);
+    const vals = lockedScopes.flatMap((s) => s[onlyKey] ?? []);
+    const formatted = vals.map((v) => (isTime ? formatPeriodLabel(v, onlyKey) : String(v)));
+    return formatted.join(", ");
+  }
+  return lockedScopes
+    .map((scope) =>
+      Object.entries(scope)
+        .map(([k, vals]) => {
+          const isTime = timeAxisNames.has(k);
+          const fVals = vals.map((v) => (isTime ? formatPeriodLabel(v, k) : String(v))).join("/");
+          return `${k}:${fVals}`;
+        })
+        .join("·"),
+    )
+    .join(", ");
 }
 
 export function RulesSidebar({
@@ -38,29 +92,65 @@ export function RulesSidebar({
   const regularDims = schema.manifest.dimensions;
   const periodVals = schema.dimension_values[activeTimeAxis] ?? [];
 
+  const timeAxisNames = useMemo(() => {
+    const names = new Set<string>();
+    if (activeTimeAxis) names.add(activeTimeAxis);
+    if (schema.manifest.time_axis) names.add(schema.manifest.time_axis.name);
+    for (const ax of schema.manifest.time_axes) names.add(ax.name);
+    return names;
+  }, [activeTimeAxis, schema.manifest.time_axis, schema.manifest.time_axes]);
+
+  const numericWeightCols = useMemo<ColumnMeta[]>(() => {
+    const allCols = Object.values(schema.manifest.columns);
+    const eligible = allCols.filter(
+      (c) =>
+        (c.role === "output_metric" || c.role === "input_metric" || c.role === "internal") &&
+        /int|float|double|decimal/i.test(c.dtype),
+    );
+    if (eligible.length > 0) return eligible;
+    return allCols.filter(
+      (c) => c.role === "output_metric" || c.role === "input_metric" || c.role === "internal",
+    );
+  }, [schema.manifest.columns]);
+
   const [targetMetric, setTargetMetric] = useState(editableMetrics[0]?.name ?? "");
   const [operation, setOperation] = useState<OperationType>("multiply");
   const [allocation, setAllocation] = useState<AllocationType>("direct");
+  const [weightCol, setWeightCol] = useState<string>(editableMetrics[0]?.weight_col ?? "");
   const [value, setValue] = useState("1.15");
   const [filterDim, setFilterDim] = useState(regularDims[0]?.name ?? "");
   const [filterVal, setFilterVal] = useState("__ALL__");
   const [pStart, setPStart] = useState<string>("__ALL__");
   const [pEnd, setPEnd] = useState<string>("__ALL__");
+  const [lockedPeriods, setLockedPeriods] = useState<(string | number)[]>([]);
   const [name, setName] = useState("");
   const [rationale, setRationale] = useState("");
 
+  const selectedMetricMeta = useMemo(
+    () => editableMetrics.find((m) => m.name === targetMetric),
+    [editableMetrics, targetMetric],
+  );
+
   useEffect(() => {
-    setTargetMetric(editableMetrics[0]?.name ?? "");
+    const first = editableMetrics[0];
+    setTargetMetric(first?.name ?? "");
+    setWeightCol(first?.weight_col ?? "");
     setFilterDim(regularDims[0]?.name ?? "");
     setFilterVal("__ALL__");
     setPStart("__ALL__");
     setPEnd("__ALL__");
+    setLockedPeriods([]);
   }, [schema.model_id]);
 
   useEffect(() => {
     setPStart("__ALL__");
     setPEnd("__ALL__");
+    setLockedPeriods([]);
   }, [activeTimeAxis]);
+
+  useEffect(() => {
+    setWeightCol(selectedMetricMeta?.weight_col ?? "");
+  }, [selectedMetricMeta?.name]);
 
   useEffect(() => {
     if (!quickDraft) return;
@@ -75,10 +165,59 @@ export function RulesSidebar({
     setTab("form");
   }, [quickDraft]);
 
+  const hasMinBound =
+    selectedMetricMeta?.min_val !== null && selectedMetricMeta?.min_val !== undefined;
+  const hasMaxBound =
+    selectedMetricMeta?.max_val !== null && selectedMetricMeta?.max_val !== undefined;
+
+  const boundsHintText = useMemo(() => {
+    if (!selectedMetricMeta) return null;
+    if (hasMinBound && hasMaxBound) {
+      return `[${formatBoundValue(selectedMetricMeta.min_val as number, selectedMetricMeta.unit)}, ${formatBoundValue(selectedMetricMeta.max_val as number, selectedMetricMeta.unit)}]`;
+    }
+    if (hasMinBound) {
+      return `≥ ${formatBoundValue(selectedMetricMeta.min_val as number, selectedMetricMeta.unit)}`;
+    }
+    if (hasMaxBound) {
+      return `≤ ${formatBoundValue(selectedMetricMeta.max_val as number, selectedMetricMeta.unit)}`;
+    }
+    return null;
+  }, [selectedMetricMeta, hasMinBound, hasMaxBound]);
+
+  const parsedNumVal = Number(value);
+  const overrideOutOfBounds = useMemo(() => {
+    if (operation !== "override" || !Number.isFinite(parsedNumVal)) return false;
+    if (hasMinBound && parsedNumVal < (selectedMetricMeta!.min_val as number)) return true;
+    if (hasMaxBound && parsedNumVal > (selectedMetricMeta!.max_val as number)) return true;
+    return false;
+  }, [operation, parsedNumVal, hasMinBound, hasMaxBound, selectedMetricMeta]);
+
+  const clampedOverrideVal = useMemo(() => {
+    if (!Number.isFinite(parsedNumVal)) return parsedNumVal;
+    let v = parsedNumVal;
+    if (hasMinBound) v = Math.max(selectedMetricMeta!.min_val as number, v);
+    if (hasMaxBound) v = Math.min(selectedMetricMeta!.max_val as number, v);
+    return v;
+  }, [parsedNumVal, hasMinBound, hasMaxBound, selectedMetricMeta]);
+
+  const lockedSet = useMemo(() => new Set(lockedPeriods.map(String)), [lockedPeriods]);
+  const toggleLockPeriod = (p: string | number) => {
+    const key = String(p);
+    setLockedPeriods((prev) =>
+      prev.some((x) => String(x) === key) ? prev.filter((x) => String(x) !== key) : [...prev, p],
+    );
+  };
+
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    const numVal = Number(value);
-    if (!targetMetric || !Number.isFinite(numVal)) return;
+    const rawNum = Number(value);
+    if (!targetMetric || !Number.isFinite(rawNum)) return;
+
+    let finalVal = rawNum;
+    if (operation === "override") {
+      if (hasMinBound) finalVal = Math.max(selectedMetricMeta!.min_val as number, finalVal);
+      if (hasMaxBound) finalVal = Math.min(selectedMetricMeta!.max_val as number, finalVal);
+    }
 
     const filters: Record<string, (string | number)[]> = {};
     const scenarioAxisName = schema.manifest.scenario_axis?.name;
@@ -98,24 +237,39 @@ export function RulesSidebar({
       }
     }
 
-    const metricLabel = editableMetrics.find((m) => m.name === targetMetric)?.label ?? targetMetric;
+    const lockedScopes =
+      activeTimeAxis && lockedPeriods.length > 0
+        ? lockedPeriods.map((p) => ({ [activeTimeAxis]: [p] }))
+        : undefined;
+
+    const metricLabel = selectedMetricMeta?.label ?? targetMetric;
     const scopeLabel = filterVal !== "__ALL__" ? filterVal : "All";
-    const opLabel = operation === "multiply" ? `×${numVal}` : operation === "add" ? `+${numVal}` : `=${numVal}`;
+    const opLabel = operation === "multiply" ? `×${finalVal}` : operation === "add" ? `+${finalVal}` : `=${finalVal}`;
     const autoName = name.trim() || `${scopeLabel} ${metricLabel} ${opLabel}`;
+
+    const effectiveAlloc: AllocationType = operation === "add" ? allocation : "direct";
+    const resolvedWeightCol = weightCol || selectedMetricMeta?.weight_col || "";
+    const effectiveWeightCol =
+      operation === "add" && allocation === "weight_col" && resolvedWeightCol
+        ? resolvedWeightCol
+        : undefined;
 
     onAddRule({
       id: `rule_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       name: autoName,
       enabled: true,
       filters,
+      ...(lockedScopes ? { locked_scopes: lockedScopes } : {}),
       target_metric: targetMetric,
       operation,
-      value: numVal,
-      allocation: operation === "add" ? allocation : "direct",
+      value: finalVal,
+      allocation: effectiveAlloc,
+      ...(effectiveWeightCol ? { weight_col: effectiveWeightCol } : {}),
       rationale: rationale.trim() || "Precision form adjustment",
     });
     setName("");
     setRationale("");
+    setLockedPeriods([]);
     setTab("diffs");
   };
 
@@ -160,60 +314,73 @@ export function RulesSidebar({
             </div>
           ) : (
             <div className="rule-list">
-              {rules.map((r, idx) => (
-                <div key={r.id} className={`rule-card ${r.enabled ? "" : "disabled"}`}>
-                  <div className="rule-card-top">
-                    <span className="rule-index num">#{idx + 1}</span>
-                    <span className="rule-name">{r.name}</span>
-                  </div>
-                  <div className="rule-meta mono">
-                    {r.target_metric} · {r.operation} {r.value}
-                    {r.operation === "add" && r.allocation === "pro_rata" ? " (pro-rata)" : ""}
-                  </div>
-                  {Object.keys(r.filters).length > 0 && (
-                    <div className="rule-filters">
-                      {Object.entries(r.filters).map(([k, vals]) => (
-                        <span key={k} className="filter-tag">
-                          {k}: {vals.length > 2 ? `${vals[0]}..${vals[vals.length - 1]}` : vals.join(", ")}
-                        </span>
-                      ))}
+              {rules.map((r, idx) => {
+                const allocTag = formatAllocationTag(r);
+                const hasLocks = Boolean(r.locked_scopes && r.locked_scopes.length > 0);
+                const hasFilters = Object.keys(r.filters).length > 0;
+                return (
+                  <div key={r.id} className={`rule-card ${r.enabled ? "" : "disabled"}`}>
+                    <div className="rule-card-top">
+                      <span className="rule-index num">#{idx + 1}</span>
+                      <span className="rule-name">{r.name}</span>
                     </div>
-                  )}
-                  {r.rationale && <div className="rule-rationale">{r.rationale}</div>}
-                  <div className="rule-actions">
-                    <button
-                      className="icon-btn"
-                      onClick={() => onToggleRule(r.id)}
-                      title={r.enabled ? "Mute layer" : "Enable layer"}
-                    >
-                      {r.enabled ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onMoveRule(r.id, -1)}
-                      disabled={idx === 0}
-                      title="Move up"
-                    >
-                      <ArrowUp size={14} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => onMoveRule(r.id, 1)}
-                      disabled={idx === rules.length - 1}
-                      title="Move down"
-                    >
-                      <ArrowDown size={14} strokeWidth={1.75} />
-                    </button>
-                    <button
-                      className="icon-btn danger"
-                      onClick={() => onDeleteRule(r.id)}
-                      title="Revert layer"
-                    >
-                      <Trash2 size={14} strokeWidth={1.75} />
-                    </button>
+                    <div className="rule-meta mono">
+                      <span>
+                        {r.target_metric} · {r.operation} {r.value}
+                      </span>
+                      {allocTag && <span className="alloc-badge">{allocTag}</span>}
+                    </div>
+                    {(hasFilters || hasLocks) && (
+                      <div className="rule-filters">
+                        {Object.entries(r.filters).map(([k, vals]) => (
+                          <span key={k} className="filter-tag">
+                            {k}: {vals.length > 2 ? `${vals[0]}..${vals[vals.length - 1]}` : vals.join(", ")}
+                          </span>
+                        ))}
+                        {hasLocks && r.locked_scopes && (
+                          <span className="filter-tag lock-tag">
+                            <Lock size={10} strokeWidth={2} />
+                            Locked: {formatLockedScopesSummary(r.locked_scopes, timeAxisNames)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    {r.rationale && <div className="rule-rationale">{r.rationale}</div>}
+                    <div className="rule-actions">
+                      <button
+                        className="icon-btn"
+                        onClick={() => onToggleRule(r.id)}
+                        title={r.enabled ? "Mute layer" : "Enable layer"}
+                      >
+                        {r.enabled ? <Eye size={14} strokeWidth={1.75} /> : <EyeOff size={14} strokeWidth={1.75} />}
+                      </button>
+                      <button
+                        className="icon-btn"
+                        onClick={() => onMoveRule(r.id, -1)}
+                        disabled={idx === 0}
+                        title="Move up"
+                      >
+                        <ArrowUp size={14} strokeWidth={1.75} />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        onClick={() => onMoveRule(r.id, 1)}
+                        disabled={idx === rules.length - 1}
+                        title="Move down"
+                      >
+                        <ArrowDown size={14} strokeWidth={1.75} />
+                      </button>
+                      <button
+                        className="icon-btn danger"
+                        onClick={() => onDeleteRule(r.id)}
+                        title="Revert layer"
+                      >
+                        <Trash2 size={14} strokeWidth={1.75} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -251,7 +418,14 @@ export function RulesSidebar({
                 </select>
               </div>
               <div className="field-row">
-                <label>Value</label>
+                <div className="field-label-row">
+                  <label>Value</label>
+                  {(operation === "override" || operation === "add") && boundsHintText && (
+                    <span className="bounds-hint mono" title="Economic bounds for selected metric">
+                      {boundsHintText}
+                    </span>
+                  )}
+                </div>
                 <input
                   className="input mono"
                   type="number"
@@ -259,6 +433,11 @@ export function RulesSidebar({
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                 />
+                {overrideOutOfBounds && (
+                  <span className="bounds-warn">
+                    Outside bounds — clamps to {formatBoundValue(clampedOverrideVal, selectedMetricMeta?.unit)}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -270,8 +449,32 @@ export function RulesSidebar({
                   value={allocation}
                   onChange={(e) => setAllocation(e.target.value as AllocationType)}
                 >
-                  <option value="direct">Direct (each cohort)</option>
-                  <option value="pro_rata">Pro-rata (split total)</option>
+                  <option value="direct">Direct (+val per row)</option>
+                  <option value="pro_rata">Pro-rata (proportional to current/weight)</option>
+                  <option value="equal">Equal (even split across unlocked rows)</option>
+                  <option value="weight_col">By weight column (proportional)</option>
+                </select>
+              </div>
+            )}
+
+            {operation === "add" && allocation === "weight_col" && (
+              <div className="field-row">
+                <label>Weight column</label>
+                <select
+                  className="select"
+                  value={weightCol}
+                  onChange={(e) => setWeightCol(e.target.value)}
+                >
+                  <option value="">
+                    {selectedMetricMeta?.weight_col
+                      ? `Default (${selectedMetricMeta.weight_col})`
+                      : "Default (metric weight / equal)"}
+                  </option>
+                  {numericWeightCols.map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.label} ({c.name})
+                    </option>
+                  ))}
                 </select>
               </div>
             )}
@@ -335,6 +538,40 @@ export function RulesSidebar({
                 </select>
               </div>
             </div>
+
+            {periodVals.length > 0 && (
+              <div className="field-row">
+                <div className="field-label-row">
+                  <label>Hold / lock periods</label>
+                  {lockedPeriods.length > 0 && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setLockedPeriods([])}
+                    >
+                      Clear ({lockedPeriods.length})
+                    </button>
+                  )}
+                </div>
+                <div className="lock-chips-strip" role="group" aria-label="Hold or lock periods">
+                  {periodVals.map((p) => {
+                    const locked = lockedSet.has(String(p));
+                    return (
+                      <button
+                        key={String(p)}
+                        type="button"
+                        className={`chip period-lock-chip ${locked ? "locked" : ""}`}
+                        aria-pressed={locked}
+                        onClick={() => toggleLockPeriod(p)}
+                      >
+                        {locked && <Lock size={10} strokeWidth={2} />}
+                        <span>{formatPeriodLabel(p, activeTimeAxis)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="field-row">
               <label>Layer name</label>

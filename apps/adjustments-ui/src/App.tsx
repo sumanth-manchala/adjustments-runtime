@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
-import { History, Play, Trash2, X } from "lucide-react";
+import { Download, GitCompareArrows, History, Loader2, Play, Trash2, X } from "lucide-react";
 import { api, formatMetric, isDeltaFavorable } from "./api/client";
 import type {
   AdjustmentRule,
   CommitResponse,
+  CompareSeries,
   DraftResponse,
   SessionResponse,
 } from "./api/types";
@@ -43,16 +44,24 @@ export default function App() {
   const [activeTimeAxis, setActiveTimeAxis] = useState("");
   const [activeInputMetric, setActiveInputMetric] = useState("");
   const [groupByDim, setGroupByDim] = useState("");
+  const [drillDownDim, setDrillDownDim] = useState<string | null>(null);
   const [activeMetric, setActiveMetric] = useState("");
   const [displayMode, setDisplayMode] = useState<"adj" | "base" | "delta">("adj");
   const [quickDraft, setQuickDraft] = useState<{ dim: string; value: string; period: string | number | null } | null>(null);
 
   const [matrixTable, setMatrixTable] = useState<Table | null>(null);
+  const [childMatrixTable, setChildMatrixTable] = useState<Table | null>(null);
   const [tsTable, setTsTable] = useState<Table | null>(null);
   const [inputSeriesTable, setInputSeriesTable] = useState<Table | null>(null);
   const [evalMeta, setEvalMeta] = useState<{ latency: number; hit: boolean; hash: string } | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  // Side-by-side comparison & SR 11-7 export
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareTargets, setCompareTargets] = useState<{ id: string; kind: "draft" | "commit" }[]>([]);
+  const [compareSeries, setCompareSeries] = useState<CompareSeries[]>([]);
+  const [exportingPack, setExportingPack] = useState(false);
 
   // Modals
   const [publishOpen, setPublishOpen] = useState(false);
@@ -115,6 +124,7 @@ export default function App() {
     setErrorBanner(null);
     setSessionId(null);
     setMatrixTable(null);
+    setChildMatrixTable(null);
     setTsTable(null);
     setInputSeriesTable(null);
     setEvalMeta(null);
@@ -122,6 +132,9 @@ export default function App() {
     setPast([]);
     setFuture([]);
     setActiveDraftId(null);
+    setDrillDownDim(null);
+    setCompareTargets([]);
+    setCompareSeries([]);
 
     api
       .createSession(selectedModelId, selectedSnapshotId)
@@ -175,8 +188,15 @@ export default function App() {
     const firstEditable = schema.manifest.input_metrics.find((m) => m.editable);
     setActiveInputMetric(firstEditable?.name ?? "");
     setGroupByDim(schema.manifest.dimensions[0]?.name ?? "");
+    setDrillDownDim(null);
     setActiveMetric(schema.primary_metric);
   }, [schema?.session_id]);
+
+  useEffect(() => {
+    if (drillDownDim && drillDownDim === groupByDim) {
+      setDrillDownDim(null);
+    }
+  }, [groupByDim, drillDownDim]);
 
   useEffect(() => {
     if (
@@ -203,7 +223,12 @@ export default function App() {
         if (cancelled) return;
         setEvalMeta({ latency: evalRes.elapsed_ms, hit: evalRes.cache_hit, hash: evalRes.stack_hash });
 
-        const [matTbl, outTbl, inTbl] = await Promise.all([
+        const activeDrillDown =
+          drillDownDim && drillDownDim !== groupByDim && schema.manifest.columns[drillDownDim]
+            ? drillDownDim
+            : null;
+
+        const [matTbl, outTbl, inTbl, childTbl] = await Promise.all([
           api.queryArrow(sessionId, {
             stack_hash: evalRes.stack_hash,
             group_by: [groupByDim, activeTimeAxis],
@@ -222,9 +247,18 @@ export default function App() {
             filters,
             metrics: [activeInputMetric],
           }),
+          activeDrillDown
+            ? api.queryArrow(sessionId, {
+                stack_hash: evalRes.stack_hash,
+                group_by: [groupByDim, activeDrillDown, activeTimeAxis],
+                filters,
+                metrics: [activeMetric],
+              })
+            : Promise.resolve(null),
         ]);
         if (cancelled) return;
         setMatrixTable(matTbl);
+        setChildMatrixTable(childTbl);
         setTsTable(outTbl);
         setInputSeriesTable(inTbl);
       } catch (err) {
@@ -235,7 +269,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [sessionId, isReady, schema, rules, filters, activeTimeAxis, groupByDim, activeMetric, activeInputMetric]);
+  }, [sessionId, isReady, schema, rules, filters, activeTimeAxis, groupByDim, drillDownDim, activeMetric, activeInputMetric]);
 
   const attrQ = useQuery({
     queryKey: ["attribution", sessionId, activeMetric, rules, filters],
@@ -251,19 +285,129 @@ export default function App() {
   const draftsQ = useQuery<DraftResponse[]>({
     queryKey: ["drafts", selectedModelId],
     queryFn: () => api.listDrafts(selectedModelId),
-    enabled: !!selectedModelId && historyOpen,
+    enabled: !!selectedModelId,
   });
 
   const commitsQ = useQuery<CommitResponse[]>({
     queryKey: ["commits", selectedModelId],
     queryFn: () => api.listCommits(selectedModelId),
-    enabled: !!selectedModelId && historyOpen,
+    enabled: !!selectedModelId,
   });
 
   const currentModel = models.find((m) => m.model_id === selectedModelId);
   const metricMeta = useMemo(() => schema?.manifest.columns[activeMetric], [schema, activeMetric]);
   const inputMeta = useMemo(() => schema?.manifest.columns[activeInputMetric], [schema, activeInputMetric]);
   const timeAxisMeta = useMemo(() => schema?.manifest.columns[activeTimeAxis], [schema, activeTimeAxis]);
+  const drillDownOptions = useMemo(
+    () => (schema ? schema.manifest.dimensions.filter((d) => d.name !== groupByDim) : []),
+    [schema, groupByDim],
+  );
+
+  useEffect(() => {
+    if (
+      !sessionId ||
+      !isReady ||
+      !schema ||
+      !activeTimeAxis ||
+      !activeMetric ||
+      !schema.manifest.columns[activeTimeAxis] ||
+      !schema.manifest.columns[activeMetric] ||
+      compareTargets.length === 0
+    ) {
+      setCompareSeries([]);
+      return;
+    }
+
+    const drafts = draftsQ.data ?? [];
+    const commits = commitsQ.data ?? [];
+    const resolved = compareTargets
+      .map((t) => {
+        if (t.kind === "draft") {
+          const d = drafts.find((x) => x.id === t.id);
+          return d ? { id: d.id, kind: "draft" as const, label: d.name, rules: d.rules } : null;
+        }
+        const c = commits.find((x) => x.id === t.id);
+        return c ? { id: c.id, kind: "commit" as const, label: c.name, rules: c.rules } : null;
+      })
+      .filter(
+        (x): x is { id: string; kind: "draft" | "commit"; label: string; rules: AdjustmentRule[] } => x !== null,
+      );
+
+    if (resolved.length === 0) {
+      setCompareSeries([]);
+      return;
+    }
+
+    let cancelled = false;
+    const palette = theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"];
+    const isAvg = metricMeta?.agg === "weighted_avg";
+
+    (async () => {
+      try {
+        const tables = await Promise.all(
+          resolved.map((item) =>
+            api.queryArrow(sessionId, {
+              rules: item.rules,
+              group_by: [activeTimeAxis],
+              filters,
+              metrics: [activeMetric],
+            }),
+          ),
+        );
+        if (cancelled) return;
+
+        const nextSeries: CompareSeries[] = resolved.map((item, idx) => {
+          const tbl = tables[idx];
+          const tVec = tbl.getChild(activeTimeAxis);
+          const adjVec = tbl.getChild(`${activeMetric}_adj`);
+          const periods: (string | number)[] = [];
+          const values: number[] = [];
+
+          if (tVec && adjVec) {
+            for (let i = 0; i < tbl.numRows; i++) {
+              const rawP = tVec.get(i);
+              const p = typeof rawP === "number" ? rawP : String(rawP);
+              periods.push(p);
+              values.push(Number(adjVec.get(i) ?? 0));
+            }
+          }
+
+          const sum = values.reduce((acc, v) => acc + v, 0);
+          const total = isAvg && values.length > 0 ? sum / values.length : sum;
+
+          return {
+            id: `${item.kind}:${item.id}`,
+            kind: item.kind,
+            label: item.label,
+            color: palette[idx % palette.length],
+            periods,
+            values,
+            total,
+          };
+        });
+
+        setCompareSeries(nextSeries);
+      } catch (err) {
+        if (!cancelled) setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    sessionId,
+    isReady,
+    schema,
+    activeTimeAxis,
+    activeMetric,
+    metricMeta?.agg,
+    filters,
+    compareTargets,
+    draftsQ.data,
+    commitsQ.data,
+    theme,
+  ]);
 
   const scenarioAxis = schema?.manifest.scenario_axis ?? null;
   const scenarioAxisName = scenarioAxis?.name ?? null;
@@ -277,8 +421,51 @@ export default function App() {
     setActiveTimeAxis("");
     setActiveInputMetric("");
     setGroupByDim("");
+    setDrillDownDim(null);
     setActiveMetric("");
     setFilters({});
+    setCompareTargets([]);
+    setCompareSeries([]);
+  };
+
+  const toggleCompareTarget = (id: string, kind: "draft" | "commit") => {
+    setCompareTargets((prev) => {
+      const exists = prev.some((t) => t.id === id && t.kind === kind);
+      if (exists) return prev.filter((t) => !(t.id === id && t.kind === kind));
+      if (prev.length >= 2) return prev;
+      return [...prev, { id, kind }];
+    });
+  };
+
+  const handleExportPack = async () => {
+    if (!sessionId || !activeMetric || exportingPack) return;
+    setExportingPack(true);
+    try {
+      const activeModelName = currentModel?.display_name ?? selectedModelId;
+      const { blob, filename } = await api.exportAuditPack(sessionId, {
+        name: pkgName.trim() || `${activeModelName} Audit Pack`,
+        rationale: pkgNotes.trim(),
+        created_by: pkgUser.trim() || "modeler",
+        rules,
+        target_metric: activeMetric,
+        group_by: drillDownDim ? [groupByDim, drillDownDim] : [groupByDim],
+        time_axis: activeTimeAxis,
+        filters,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`Exported ${filename}`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExportingPack(false);
+    }
   };
 
   const handleFilterChange = (dim: string, value: string) => {
@@ -383,6 +570,7 @@ export default function App() {
     try {
       await api.deleteDraft(id);
       if (activeDraftId === id) setActiveDraftId(null);
+      setCompareTargets((prev) => prev.filter((t) => !(t.kind === "draft" && t.id === id)));
       qc.invalidateQueries({ queryKey: ["drafts", selectedModelId] });
       showToast("Draft deleted.");
     } catch (err) {
@@ -490,6 +678,10 @@ export default function App() {
           onRedo={handleRedo}
           onReset={() => updateRules(() => [])}
           onOpenPublish={() => setPublishOpen(true)}
+          compareCount={compareTargets.length}
+          onOpenCompare={() => setCompareOpen(true)}
+          onExportPack={handleExportPack}
+          exportingPack={exportingPack}
         />
 
         {errorBanner && (
@@ -596,6 +788,7 @@ export default function App() {
                   metricMeta={metricMeta}
                   attributionSteps={attrQ.data?.steps ?? []}
                   theme={theme}
+                  compareSeries={compareSeries}
                 />
               </div>
 
@@ -606,8 +799,16 @@ export default function App() {
                 metricMeta={metricMeta}
                 displayMode={displayMode}
                 theme={theme}
-                onCellQuickTweak={(dimVal, period) =>
-                  setQuickDraft({ dim: groupByDim, value: dimVal, period })
+                drillDownDim={drillDownDim}
+                drillDownOptions={drillDownOptions}
+                onChangeDrillDownDim={(dim) => setDrillDownDim(dim && dim !== groupByDim ? dim : null)}
+                childArrowTable={childMatrixTable}
+                onCellQuickTweak={(dimVal, period, childDimVal) =>
+                  setQuickDraft(
+                    childDimVal && drillDownDim
+                      ? { dim: drillDownDim, value: childDimVal, period }
+                      : { dim: groupByDim, value: dimVal, period },
+                  )
                 }
               />
             </div>
@@ -704,16 +905,27 @@ export default function App() {
                 {formatMetric(kpiBase, metricMeta?.unit)} → Adjusted: {formatMetric(kpiFinal, metricMeta?.unit)} (
                 {formatMetric(kpiDelta, metricMeta?.unit, true)})
               </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-secondary" onClick={() => setPublishOpen(false)}>
-                  Cancel
+              <div className="modal-footer modal-footer-split">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleExportPack}
+                  disabled={exportingPack || !isReady}
+                >
+                  {exportingPack ? <Loader2 size={13} className="spin" /> : <Download size={13} strokeWidth={1.75} />}
+                  <span>{exportingPack ? "Exporting…" : "Export SR 11-7 pack (.zip)"}</span>
                 </button>
-                <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
-                  Save draft
-                </button>
-                <button type="submit" className="btn btn-primary">
-                  Publish immutable commit
-                </button>
+                <div className="modal-footer-right">
+                  <button type="button" className="btn btn-secondary" onClick={() => setPublishOpen(false)}>
+                    Cancel
+                  </button>
+                  <button type="button" className="btn btn-secondary" onClick={handleSaveDraft}>
+                    Save draft
+                  </button>
+                  <button type="submit" className="btn btn-primary">
+                    Publish immutable commit
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -811,6 +1023,160 @@ export default function App() {
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compare Drafts & Commits Modal */}
+      {compareOpen && (
+        <div className="modal-backdrop" onClick={() => setCompareOpen(false)}>
+          <div className="modal modal-wide" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <span className="modal-header-title">
+                <GitCompareArrows size={15} strokeWidth={1.75} />
+                <span>Compare scenarios · {currentModel?.display_name ?? selectedModelId}</span>
+              </span>
+              <button className="icon-btn" onClick={() => setCompareOpen(false)} aria-label="Close">
+                <X size={15} strokeWidth={1.75} />
+              </button>
+            </div>
+            <div className="modal-body history-list">
+              <div className="compare-modal-intro">
+                <span>
+                  Overlay up to 2 saved drafts or published commits against the active sandbox ({compareTargets.length}
+                  /2 selected).
+                </span>
+                {compareTargets.length > 0 && (
+                  <button type="button" className="link-btn" onClick={() => setCompareTargets([])}>
+                    Clear selection
+                  </button>
+                )}
+              </div>
+
+              {(draftsQ.data ?? []).length === 0 && (commitsQ.data ?? []).length === 0 ? (
+                <div className="empty-state">
+                  No saved drafts or published commits exist yet for this model. Use{" "}
+                  <strong>Review &amp; publish</strong> to save a WIP draft or publish a commit, then select up to two
+                  here for side-by-side comparison.
+                </div>
+              ) : (
+                <>
+                  <div className="compare-section">
+                    <div className="compare-section-title">
+                      Saved drafts ({(draftsQ.data ?? []).length})
+                    </div>
+                    {(draftsQ.data ?? []).length === 0 ? (
+                      <div className="empty-state">No saved drafts yet.</div>
+                    ) : (
+                      <div className="compare-list">
+                        {(draftsQ.data ?? []).map((d) => {
+                          const selIdx = compareTargets.findIndex((t) => t.kind === "draft" && t.id === d.id);
+                          const checked = selIdx >= 0;
+                          const disabled = !checked && compareTargets.length >= 2;
+                          const swatchColor =
+                            checked
+                              ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
+                              : undefined;
+                          return (
+                            <label
+                              key={d.id}
+                              className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="compare-option-check"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => toggleCompareTarget(d.id, "draft")}
+                              />
+                              <div className="compare-option-body">
+                                <div className="compare-option-top">
+                                  <span className="compare-option-name">
+                                    {swatchColor && (
+                                      <span className="compare-swatch" style={{ backgroundColor: swatchColor }} />
+                                    )}
+                                    <strong>{d.name}</strong>
+                                  </span>
+                                  <span className="mono chip">Draft · {d.stack_hash}</span>
+                                </div>
+                                <div className="compare-option-meta mono">
+                                  {d.updated_by} · {new Date(d.updated_at).toLocaleString()} · {d.summary.rule_count}{" "}
+                                  rules · Δ {formatMetric(d.summary.total_delta, metricMeta?.unit, true)}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="compare-section">
+                    <div className="compare-section-title">
+                      Published commits ({(commitsQ.data ?? []).length})
+                    </div>
+                    {(commitsQ.data ?? []).length === 0 ? (
+                      <div className="empty-state">No published commits yet.</div>
+                    ) : (
+                      <div className="compare-list">
+                        {(commitsQ.data ?? []).map((c) => {
+                          const selIdx = compareTargets.findIndex((t) => t.kind === "commit" && t.id === c.id);
+                          const checked = selIdx >= 0;
+                          const disabled = !checked && compareTargets.length >= 2;
+                          const swatchColor =
+                            checked
+                              ? (theme === "dark" ? ["#818cf8", "#f59e0b"] : ["#6366f1", "#d97706"])[selIdx % 2]
+                              : undefined;
+                          return (
+                            <label
+                              key={c.id}
+                              className={`compare-option ${checked ? "selected" : ""} ${disabled ? "disabled" : ""}`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="compare-option-check"
+                                checked={checked}
+                                disabled={disabled}
+                                onChange={() => toggleCompareTarget(c.id, "commit")}
+                              />
+                              <div className="compare-option-body">
+                                <div className="compare-option-top">
+                                  <span className="compare-option-name">
+                                    {swatchColor && (
+                                      <span className="compare-swatch" style={{ backgroundColor: swatchColor }} />
+                                    )}
+                                    <strong>{c.name}</strong>
+                                  </span>
+                                  <span className="mono chip">Commit · {c.stack_hash}</span>
+                                </div>
+                                <div className="compare-option-meta mono">
+                                  {c.created_by} · {new Date(c.created_at).toLocaleString()} · {c.summary.rule_count}{" "}
+                                  rules · Δ {formatMetric(c.summary.total_delta, metricMeta?.unit, true)}
+                                </div>
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={compareTargets.length === 0}
+                  onClick={() => setCompareTargets([])}
+                >
+                  Clear selection
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => setCompareOpen(false)}>
+                  Done
+                </button>
+              </div>
             </div>
           </div>
         </div>
