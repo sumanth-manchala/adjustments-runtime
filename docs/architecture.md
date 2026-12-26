@@ -2,6 +2,8 @@
 
 This document covers the internal contracts of `adjustments-runtime`—including the **PyArrow schema roles**, **Cohort Cube & roll-up mechanics**, **Curve Studio UX design**, **SR 11-7 attribution**, and how Phase 1 evolves into a multi-tenant **OpenShift (OCP)** deployment without changing the UI, REST/Arrow API, metadata DB schema, or model team SDK.
 
+For a side-by-side comparison against commercial platforms (SAS Risk Cirrus/Stratum, ActiveViam Atoti, Moody's ImpairmentStudio, QRM, OneSumX, OFSAA, Anaplan/Pigment), open-source alternatives, and our prioritized improvement roadmap, see [landscape-comparison.md](landscape-comparison.md).
+
 ---
 
 ## 1. Arrow Schema Metadata Contract & PyArrow Field Roles

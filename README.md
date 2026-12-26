@@ -4,7 +4,7 @@ A **generic, schema-driven forecast adjustments runtime** built for regulatory r
 
 In large banking risk pipelines, loan-level **PySpark** forecasts take tens of minutes to hours across millions of accounts. Once those forecasts are materialized into **Apache Iceberg** at cohort/aggregate granularity, modelers need an interactive way to reshape assumptions directly on a graph (or via keyboard-accessible precision forms), re-execute a downstream model entrypoint, inspect updated projections in real time, save mutable WIP drafts, and publish an immutable **SR 11-7** audit trail—all without hardcoding dimensions or forcing model teams off Python.
 
-See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles contract, Cohort Cube & roll-up mechanics, Curve Studio design, and Phase 2 OpenShift blueprint.
+See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles contract, Cohort Cube & roll-up mechanics, Curve Studio design, and Phase 2 OpenShift blueprint, and [docs/landscape-comparison.md](docs/landscape-comparison.md) for a detailed comparison against commercial CCAR/cube suites (SAS, Atoti, Moody's, QRM, OneSumX, OFSAA, Anaplan/Pigment), open-source alternatives, and our improvement roadmap.
 
 ---
 
@@ -95,7 +95,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
 | `apps/adjustments-ui/` | React + TypeScript + Vite **Curve Studio** designed with the **`stageshow`** skill (`FinanceLook` light default + `ConsoleLook` dark toggle, 3-column sidebar app anatomy, unified `CurveStudioStageshow.tsx` + `REHEARSAL.md` wired into both **Watch walkthrough** modal and `/?demo=stageshow`, SVG curve handles, **Apache ECharts**, **AG Grid Community**, `apache-arrow` `tableFromIPC()`, Undo/Redo, Drafts & History). |
 | `.agents/skills/stageshow/`, `skills-lock.json` | Installed [`benjitaylor/skills` (`stageshow`)](https://github.com/benjitaylor/skills) agent skill used to design the UI and animated walkthrough. |
-| `docs/architecture.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, glossary, animated walkthrough (`curve-studio-demo.{gif,mp4}`), screenshots, and Phase 2 OpenShift blueprint. |
+| `docs/architecture.md`, `docs/landscape-comparison.md`, `docs/images/` | Arrow schema roles contract, Cohort Cube deep dive, Curve Studio graph-to-rule semantics, commercial & open-source comparison + roadmap, glossary, animated walkthrough (`curve-studio-demo.{gif,mp4}`), screenshots, and Phase 2 OpenShift blueprint. |
 
 ---
 
