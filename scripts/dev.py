@@ -87,7 +87,7 @@ def _build_env(
 
 def _run(cmd: list[str], env: dict[str, str] | None = None) -> None:
     printable = " ".join(cmd)
-    print(f"→ {printable}", flush=True)
+    print(f"-> {printable}", flush=True)
     result = subprocess.run(cmd, cwd=PROJECT_ROOT, env=env)
     if result.returncode != 0:
         raise SystemExit(result.returncode)
@@ -122,6 +122,7 @@ def _terminate_procs(procs: list[subprocess.Popen[bytes]]) -> None:
 def cmd_setup(args: argparse.Namespace) -> None:
     mode = _resolve_mode(args.mode)
     env = _build_env(mode, args.pg_port)
+    print(f"Setting up adjustments-runtime (mode={mode})...", flush=True)
 
     if not args.skip_ui:
         _run([_bin("pnpm"), "--dir", str(UI_DIR), "install"], env=env)
