@@ -79,7 +79,10 @@ class Settings(BaseSettings):
     @property
     def resolved_iceberg_warehouse(self) -> str:
         if self.storage_mode in ("local", "postgres_local"):
-            return (self.local_dir_path / "warehouse").as_uri()
+            # Return a plain POSIX path (not .as_uri()): PyIceberg's PyArrowFileIO does not
+            # unquote %20 in file:// URIs and fails on Windows file:///C:/... leading slashes,
+            # whereas plain paths (e.g. C:/Users/First Last/.../warehouse) hit _is_local_path().
+            return (self.local_dir_path / "warehouse").as_posix()
         return self.iceberg_warehouse
 
 
