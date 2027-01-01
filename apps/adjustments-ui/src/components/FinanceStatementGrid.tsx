@@ -801,6 +801,36 @@ export function FinanceStatementGrid({
     URL.revokeObjectURL(url);
   };
 
+  const editUnitShort =
+    editing?.metricMeta.unit === "usd"
+      ? "$M"
+      : editing?.metricMeta.unit === "pct"
+        ? "%"
+        : editing?.metricMeta.unit === "bps"
+          ? "bps"
+          : "";
+
+  const breakbackPreview = useMemo(() => {
+    if (!editing) return null;
+    const rawStr = editInput.trim().replace(/\$/g, "").replace(/[mM]$/, "");
+    if (!rawStr) return null;
+    const isRelative = rawStr.startsWith("+") || rawStr.startsWith("-");
+    const parsed = Number(rawStr);
+    if (!Number.isFinite(parsed)) return { invalid: true as const };
+    const delta = isRelative ? parsed : parsed - editing.currentAdj;
+    const nextVal = editing.currentAdj + delta;
+    const looksLikeFullDollars =
+      editing.metricMeta.unit === "usd" && Math.abs(parsed) >= 100_000;
+    return {
+      invalid: false as const,
+      isRelative,
+      parsed,
+      delta,
+      nextVal,
+      looksLikeFullDollars,
+    };
+  }, [editing, editInput]);
+
   return (
     <section className="statement-section" aria-label="P&L Statement grid">
       <div className="section-head">
@@ -910,24 +940,45 @@ export function FinanceStatementGrid({
             <span className="breakback-current mono">
               Base {formatMetric(editing.currentBase, editing.metricMeta.unit)} · Current{" "}
               {formatMetric(editing.currentAdj, editing.metricMeta.unit)}
+              {breakbackPreview && !breakbackPreview.invalid && (
+                <>
+                  {" → "}
+                  <strong>{formatMetric(breakbackPreview.nextVal, editing.metricMeta.unit)}</strong>{" "}
+                  ({formatMetric(breakbackPreview.delta, editing.metricMeta.unit, true)})
+                </>
+              )}
             </span>
+            {breakbackPreview && !breakbackPreview.invalid && breakbackPreview.looksLikeFullDollars && (
+              <span className="bounds-warn" role="alert">
+                Amounts are in $M (millions) — enter -25 for -$25M, not -25,000,000.
+              </span>
+            )}
           </div>
 
           <div className="breakback-controls">
             <label className="inline-ctrl">
-              <span className="ctrl-label">Target or +/- Δ</span>
-              <input
-                ref={editInputRef}
-                type="text"
-                className="input mono breakback-input"
-                value={editInput}
-                onChange={(e) => setEditInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") setEditing(null);
-                }}
-                placeholder="e.g. 950 or -25"
-                aria-label={`Target value or relative delta for ${editing.metricMeta.label} ${editing.periodLabel}`}
-              />
+              <span className="ctrl-label">
+                Target or +/- Δ{editUnitShort ? ` (${editUnitShort})` : ""}
+              </span>
+              <span className="breakback-input-wrap">
+                <input
+                  ref={editInputRef}
+                  type="text"
+                  className="input mono breakback-input"
+                  value={editInput}
+                  onChange={(e) => setEditInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setEditing(null);
+                  }}
+                  placeholder={editing.metricMeta.unit === "usd" ? "e.g. 950 or -25 ($M)" : "e.g. 950 or -25"}
+                  aria-label={`Target value or relative delta in ${editUnitShort || "units"} for ${editing.metricMeta.label} ${editing.periodLabel}`}
+                />
+                {editUnitShort && (
+                  <span className="breakback-unit-tag mono" aria-hidden="true">
+                    {editUnitShort}
+                  </span>
+                )}
+              </span>
             </label>
 
             <label className="inline-ctrl">
@@ -944,7 +995,11 @@ export function FinanceStatementGrid({
               </select>
             </label>
 
-            <button type="submit" className="btn btn-primary btn-sm">
+            <button
+              type="submit"
+              className="btn btn-primary btn-sm"
+              disabled={!breakbackPreview || breakbackPreview.invalid}
+            >
               Apply breakback
             </button>
             <button

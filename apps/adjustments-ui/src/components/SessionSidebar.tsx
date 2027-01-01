@@ -74,27 +74,29 @@ export function SessionSidebar({
   const [axesOpen, setAxesOpen] = useState(false);
 
   const scenarioAxis = schema?.manifest.scenario_axis ?? null;
-  const editableInputs = useMemo(
-    () =>
-      schema
-        ? schema.manifest.input_metrics.filter((m) => isEditableByPersona(m, persona))
-        : [],
-    [schema, persona],
-  );
-  const dollarOverlays = useMemo(
-    () => editableInputs.filter((m) => m.agg === "sum"),
-    [editableInputs],
-  );
-  const rateDrivers = useMemo(
-    () => editableInputs.filter((m) => m.agg !== "sum"),
-    [editableInputs],
-  );
   const outputMetrics = useMemo(
     () =>
       schema
         ? schema.manifest.output_metrics.filter((m) => isVisibleToPersona(m, persona))
         : [],
     [schema, persona],
+  );
+  const statementOverlayNames = useMemo(() => {
+    const names = new Set<string>();
+    if (persona !== "finance") return names;
+    for (const out of outputMetrics) {
+      if (out.overlay_input) names.add(out.overlay_input);
+    }
+    return names;
+  }, [persona, outputMetrics]);
+  const editableInputs = useMemo(
+    () =>
+      schema
+        ? schema.manifest.input_metrics.filter(
+            (m) => isEditableByPersona(m, persona) && !statementOverlayNames.has(m.name),
+          )
+        : [],
+    [schema, persona, statementOverlayNames],
   );
   const regularDims = schema?.manifest.dimensions ?? [];
   const timeAxes = schema?.manifest.time_axes ?? [];
@@ -248,55 +250,44 @@ export function SessionSidebar({
                   </div>
                 )}
 
-                <div className="rail-field">
-                  <div className="rail-field-head">
-                    <label htmlFor="rail-input-select">Adjust input</label>
-                    {activeInputEditCount > 0 && (
-                      <span
-                        className="edited-pill"
-                        tabIndex={0}
-                        role="note"
-                        aria-label={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "edit" : "edits"} on ${activeInputLabel}`}
-                        data-tooltip={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
-                        title={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
-                      >
-                        <span className="edited-pill-dot" aria-hidden="true" />
-                        <span>Edited</span>
-                      </span>
-                    )}
-                  </div>
-                  <select
-                    id="rail-input-select"
-                    className="select select-sm select-full"
-                    value={activeInputMetric}
-                    onChange={(e) => onInputMetricChange(e.target.value)}
-                  >
-                    {persona === "finance" && dollarOverlays.length > 0 && rateDrivers.length > 0 ? (
-                      <>
-                        <optgroup label="Rate &amp; Volume Drivers">
-                          {rateDrivers.map((m) => (
-                            <option key={m.name} value={m.name}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                        <optgroup label="Dollar Overlays ($M)">
-                          {dollarOverlays.map((m) => (
-                            <option key={m.name} value={m.name}>
-                              {m.label}
-                            </option>
-                          ))}
-                        </optgroup>
-                      </>
-                    ) : (
-                      editableInputs.map((m) => (
+                {editableInputs.length > 0 ? (
+                  <div className="rail-field">
+                    <div className="rail-field-head">
+                      <label htmlFor="rail-input-select">
+                        {persona === "finance" ? "Rate & volume driver" : "Adjust input"}
+                      </label>
+                      {activeInputEditCount > 0 && (
+                        <span
+                          className="edited-pill"
+                          tabIndex={0}
+                          role="note"
+                          aria-label={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "edit" : "edits"} on ${activeInputLabel}`}
+                          data-tooltip={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
+                          title={`${activeInputEditCount} active ${activeInputEditCount === 1 ? "layer" : "layers"} modify ${activeInputLabel}`}
+                        >
+                          <span className="edited-pill-dot" aria-hidden="true" />
+                          <span>Edited</span>
+                        </span>
+                      )}
+                    </div>
+                    <select
+                      id="rail-input-select"
+                      className="select select-sm select-full"
+                      value={activeInputMetric}
+                      onChange={(e) => onInputMetricChange(e.target.value)}
+                    >
+                      {editableInputs.map((m) => (
                         <option key={m.name} value={m.name}>
                           {m.label}
                         </option>
-                      ))
-                    )}
-                  </select>
-                </div>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="rail-meta-hint">
+                    Edit dollar overlays inline on the P&amp;L Statement.
+                  </div>
+                )}
 
                 <div className="rail-field">
                   <label htmlFor="rail-output-select">Track output</label>

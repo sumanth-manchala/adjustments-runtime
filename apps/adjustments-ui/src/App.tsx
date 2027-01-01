@@ -262,8 +262,16 @@ export default function App() {
     setFilters(initFilters);
 
     setActiveTimeAxis(schema.manifest.time_axis?.name ?? schema.manifest.time_axes[0]?.name ?? "");
-    const firstEditable = schema.manifest.input_metrics.find((m) =>
-      isEditableByPersona(m, activePersona),
+    const visibleOuts = schema.manifest.output_metrics.filter((m) =>
+      isVisibleToPersona(m, activePersona),
+    );
+    const stmtOverlays = new Set(
+      activePersona === "finance"
+        ? visibleOuts.map((o) => o.overlay_input).filter((x): x is string => Boolean(x))
+        : [],
+    );
+    const firstEditable = schema.manifest.input_metrics.find(
+      (m) => isEditableByPersona(m, activePersona) && !stmtOverlays.has(m.name),
     );
     setActiveInputMetric(firstEditable?.name ?? "");
     const firstDim = schema.manifest.dimensions[0]?.name ?? "";
@@ -271,9 +279,7 @@ export default function App() {
     setFinanceSubRowDim(firstDim || null);
     setDrillDownDim(null);
     const primaryCol = schema.manifest.columns[schema.primary_metric];
-    const firstVisibleOutput = schema.manifest.output_metrics.find((m) =>
-      isVisibleToPersona(m, activePersona),
-    );
+    const firstVisibleOutput = visibleOuts[0];
     setActiveMetric(
       isVisibleToPersona(primaryCol, activePersona)
         ? schema.primary_metric
@@ -296,14 +302,13 @@ export default function App() {
       !activeTimeAxis ||
       !groupByDim ||
       !activeMetric ||
-      !activeInputMetric ||
       !schema.manifest.columns[activeTimeAxis] ||
       !schema.manifest.columns[groupByDim] ||
-      !schema.manifest.columns[activeMetric] ||
-      !schema.manifest.columns[activeInputMetric]
+      !schema.manifest.columns[activeMetric]
     ) {
       return;
     }
+    const hasActiveInput = Boolean(activeInputMetric && schema.manifest.columns[activeInputMetric]);
     let cancelled = false;
 
     (async () => {
@@ -342,12 +347,14 @@ export default function App() {
             filters,
             metrics: [activeMetric],
           }),
-          api.queryArrow(sessionId, {
-            stack_hash: evalRes.stack_hash,
-            group_by: [activeTimeAxis],
-            filters,
-            metrics: [activeInputMetric],
-          }),
+          hasActiveInput
+            ? api.queryArrow(sessionId, {
+                stack_hash: evalRes.stack_hash,
+                group_by: [activeTimeAxis],
+                filters,
+                metrics: [activeInputMetric],
+              })
+            : Promise.resolve(null),
           activePersona === "risk" && activeDrillDown
             ? api.queryArrow(sessionId, {
                 stack_hash: evalRes.stack_hash,
@@ -1008,43 +1015,45 @@ export default function App() {
                   onApplyBreakbackRule={(rule) => updateRules((prev) => [...prev, rule])}
                 />
 
-                {/* Collapsible Driver Curve for Rate / Volume Drivers */}
-                <section className="driver-drawer">
-                  <button
-                    type="button"
-                    className="driver-drawer-trigger"
-                    aria-expanded={driverCurveOpen}
-                    aria-controls="finance-driver-curve-panel"
-                    onClick={() => setDriverCurveOpen((o) => !o)}
-                  >
-                    <span className="driver-drawer-left">
-                      {driverCurveOpen ? (
-                        <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
-                      ) : (
-                        <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
-                      )}
-                      <span>Driver curve · {inputMeta?.label ?? "Input driver"}</span>
-                    </span>
-                    <span className="driver-drawer-hint">
-                      {driverCurveOpen ? "Hide curve editor" : "Expand to tweak rate & volume curves"}
-                    </span>
-                  </button>
-                  {driverCurveOpen && (
-                    <div id="finance-driver-curve-panel" className="driver-drawer-body">
-                      <CurveEditor
-                        inputSeriesTable={inputSeriesTable}
-                        timeAxisName={activeTimeAxis}
-                        timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
-                        inputMeta={inputMeta}
-                        activeFilters={filters}
-                        scenarioAxisName={scenarioAxisName}
-                        onApplyGraphRule={handleApplyGraphRule}
-                        onApplyBatchRules={handleApplyBatchRules}
-                        onResetSlice={handleResetSlice}
-                      />
-                    </div>
-                  )}
-                </section>
+                {/* Collapsible Driver Curve for Rate / Volume Drivers (hidden when all editable inputs live on the statement) */}
+                {activeInputMetric && inputMeta && (
+                  <section className="driver-drawer">
+                    <button
+                      type="button"
+                      className="driver-drawer-trigger"
+                      aria-expanded={driverCurveOpen}
+                      aria-controls="finance-driver-curve-panel"
+                      onClick={() => setDriverCurveOpen((o) => !o)}
+                    >
+                      <span className="driver-drawer-left">
+                        {driverCurveOpen ? (
+                          <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+                        ) : (
+                          <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />
+                        )}
+                        <span>Driver curve · {inputMeta.label}</span>
+                      </span>
+                      <span className="driver-drawer-hint">
+                        {driverCurveOpen ? "Hide curve editor" : "Expand to tweak rate & volume curves"}
+                      </span>
+                    </button>
+                    {driverCurveOpen && (
+                      <div id="finance-driver-curve-panel" className="driver-drawer-body">
+                        <CurveEditor
+                          inputSeriesTable={inputSeriesTable}
+                          timeAxisName={activeTimeAxis}
+                          timeAxisLabel={timeAxisMeta?.label ?? activeTimeAxis}
+                          inputMeta={inputMeta}
+                          activeFilters={filters}
+                          scenarioAxisName={scenarioAxisName}
+                          onApplyGraphRule={handleApplyGraphRule}
+                          onApplyBatchRules={handleApplyBatchRules}
+                          onResetSlice={handleResetSlice}
+                        />
+                      </div>
+                    )}
+                  </section>
+                )}
 
                 {/* Output Impact & Attribution Charts */}
                 <div className="finance-impact-wrap">
