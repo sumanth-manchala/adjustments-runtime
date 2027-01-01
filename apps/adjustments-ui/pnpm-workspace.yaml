@@ -1,8 +1,8 @@
 allowBuilds:
   esbuild: true
-# Enforce a 14-day release-age cooldown (20,160 min) so locked versions are both
-# supply-chain vetted and already synced past corporate Artifactory quarantine windows.
-minimumReleaseAge: 20160
+# Let the configured registry (e.g. corporate Artifactory) enforce its own cooldown
+# rather than pnpm 12's client-side minimumReleaseAge gate.
+minimumReleaseAge: 0
 # Limit optional native binaries (e.g., Rollup/esbuild) to the 5 platforms supported in pixi.toml.
 supportedArchitectures:
   os:
