@@ -65,6 +65,17 @@ def _build_env(
     delay_ms: int | None = None,
 ) -> dict[str, str]:
     env = os.environ.copy()
+    # Ensure repo packages (adjust_sdk, examples, adjustments-runtime) are always importable
+    # regardless of shell env-var expansion differences (cmd.exe vs PowerShell vs bash).
+    repo_paths = [
+        str(PROJECT_ROOT),
+        str(PROJECT_ROOT / "packages" / "adjust-sdk"),
+        str(PROJECT_ROOT / "services" / "adjustments-runtime"),
+    ]
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join(
+        repo_paths + ([existing_pp] if existing_pp else [])
+    )
     env["STORAGE_MODE"] = mode
     env["PGPORT"] = str(pg_port)
 
