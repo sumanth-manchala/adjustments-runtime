@@ -9,7 +9,15 @@ import {
   SlidersHorizontal,
   Table2,
 } from "lucide-react";
-import type { AdjustmentRule, ModelInfo, PersonaType, SchemaResponse, SessionResponse } from "../api/types";
+import {
+  isEditableByPersona,
+  isVisibleToPersona,
+  type AdjustmentRule,
+  type ModelInfo,
+  type PersonaType,
+  type SchemaResponse,
+  type SessionResponse,
+} from "../api/types";
 
 interface SessionSidebarProps {
   model: ModelInfo | undefined;
@@ -67,8 +75,11 @@ export function SessionSidebar({
 
   const scenarioAxis = schema?.manifest.scenario_axis ?? null;
   const editableInputs = useMemo(
-    () => (schema ? schema.manifest.input_metrics.filter((m) => m.editable) : []),
-    [schema],
+    () =>
+      schema
+        ? schema.manifest.input_metrics.filter((m) => isEditableByPersona(m, persona))
+        : [],
+    [schema, persona],
   );
   const dollarOverlays = useMemo(
     () => editableInputs.filter((m) => m.agg === "sum"),
@@ -78,7 +89,13 @@ export function SessionSidebar({
     () => editableInputs.filter((m) => m.agg !== "sum"),
     [editableInputs],
   );
-  const outputMetrics = schema?.manifest.output_metrics ?? [];
+  const outputMetrics = useMemo(
+    () =>
+      schema
+        ? schema.manifest.output_metrics.filter((m) => isVisibleToPersona(m, persona))
+        : [],
+    [schema, persona],
+  );
   const regularDims = schema?.manifest.dimensions ?? [];
   const timeAxes = schema?.manifest.time_axes ?? [];
 

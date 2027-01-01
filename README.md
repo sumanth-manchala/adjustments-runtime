@@ -208,25 +208,39 @@ Both personas run on the exact same FastAPI runtime, DuckDB pivot engine, and Ar
 | **Sidebar inputs** | Flat list of editable inputs | Grouped into **Rate & Volume Drivers** (`weighted_avg`) vs. **Dollar Overlays (\$M)** (`sum`) |
 | **Publish governance** (`governance_metadata`) | SR 11-7 limitation, Materiality tier, Sunset review cycle | GL / FR Y-14A schedule line, Variance category, ALCO / CFO approver |
 
-### Schema Tags That Drive the UI
+### Schema Tags & Typed Enums That Drive the UI
 
-| Class / `tag_field(...)` Option | What It Renders in the UI |
+All roles, personas, units, aggregations, and polarities are exported from `adjust_sdk` as Python 3.11 **`StrEnum` types** (`FieldRole`, `Persona`, `UnitType`, `AggType`, `PolarityType`) for IDE autocomplete and refactor safety while remaining 100% compatible with JSON and PyArrow metadata:
+
+| Class / `tag_field(...)` Option | What It Renders / Enforces |
 | :--- | :--- |
-| `default_persona = "risk" \| "finance"` | Auto-selects the default persona in **+ New adjustment** (users can still override per session). |
-| `role="scenario_axis"` | Populates the **Scenario** picker in `SessionSidebar` (scales to unlimited Fed + internal scenarios). |
-| `role="dimension"` | Populates collapsible multi-select **Slices** accordions, **Rows**, and **Sub Rows** in AG Grid. |
-| `role="time_axis"` (`primary=True`) | Drives the X-axis / period columns (`Q1–Q9`, `Y1–Y3`, etc.); declaring >1 enables the **X-axis** switcher. |
-| `role="input_metric"`, `editable=True` | Enables Curve Studio / Driver curve & Precision Form editing (`unit`, `agg`, `weight_col`, `min_val`/`max_val` guardrails). |
-| `role="output_metric"` | Renders Hero KPI, Trajectory & SR 11-7 Waterfall, Cohort Matrix, and Finance Statement rows (`polarity="higher_is_better"` flips green/red delta colors). |
+| `default_persona = Persona.RISK \| Persona.FINANCE` | Auto-selects the default persona in **+ New adjustment** (users can still override per session). |
+| `role=FieldRole.SCENARIO_AXIS` | Populates the **Scenario** picker in `SessionSidebar` (scales to unlimited Fed + internal scenarios). |
+| `role=FieldRole.DIMENSION` | Populates collapsible multi-select **Slices** accordions, **Rows**, and **Sub Rows** in AG Grid. |
+| `role=FieldRole.TIME_AXIS` (`primary=True`) | Drives the X-axis / period columns (`Q1–Q9`, `Y1–Y3`, etc.); declaring >1 enables the **X-axis** switcher. |
+| `role=FieldRole.INPUT_METRIC`, `editable=True` | Enables Curve Studio / Driver curve & Precision Form editing (`unit`, `agg`, `weight_col`, `min_val`/`max_val` guardrails). |
+| `editable_by=[Persona.RISK, ...]` | Restricts which persona(s) can edit an `input_metric` (and its linked Breakback row). Filtered in the UI **and** enforced with HTTP `403` on the backend (`evaluate`, `attribution`, `drafts`, `commit`, `export-pack`) for SR 11-7 separation of duties. Defaults to both personas when omitted. |
+| `role=FieldRole.OUTPUT_METRIC` | Renders Hero KPI, Trajectory & SR 11-7 Waterfall, Cohort Matrix, and Finance Statement rows (`polarity=PolarityType.HIGHER_IS_BETTER` flips green/red delta colors). |
+| `visible_to=[Persona.RISK, ...]` | Restricts which persona(s) see an `output_metric` (e.g., hiding low-level credit runoff diagnostics like `default_balance` from FP&A while showing them to Risk). Defaults to both personas when omitted. |
 | `statement_group`, `statement_order` | Groups and orders rows inside the Finance **P&L & Balance Statement** (`statement_group="Summary"` auto-highlights bold summary lines like `PPNR`). |
-| `overlay_input="<input_name>"` | Marks a statement row as **inline-editable (`Edit` badge)** so double-clicking / pressing `Enter` emits `AdjustmentRule` breakback overlays into `<input_name>`. |
-| `role="internal"` | Preserves helper weighting columns (e.g., `opex_weight`, `nco_weight`) for `pro_rata` / `weighted_avg` math while keeping them hidden from UI menus. |
+| `overlay_input="<input_name>"` | Marks a statement row as **inline-editable (`Edit` badge)** so double-clicking / pressing `Enter` emits `AdjustmentRule` breakback overlays into `<input_name>` (when `<input_name>` is editable by the active persona). |
+| `role=FieldRole.INTERNAL` | Preserves helper weighting columns (e.g., `opex_weight`, `nco_weight`) for `pro_rata` / `weighted_avg` math while keeping them hidden from UI menus. |
 
-### Minimal Example (Finance PPNR / Statement-Ready Model)
+### Minimal Example (Typed Enums + Persona Delineation)
 
 ```python
 import pyarrow as pa
-from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
+from adjust_sdk import (
+    AdjustmentModel,
+    AdjustmentRule,
+    AggType,
+    FieldRole,
+    Persona,
+    PolarityType,
+    UnitType,
+    apply_rules_to_dataframe,
+    tag_field,
+)
 
 
 class MyPpnrModel(AdjustmentModel):
@@ -236,56 +250,65 @@ class MyPpnrModel(AdjustmentModel):
     iceberg_table = "ccar.my_ppnr_base"
     primary_metric = "ppnr"
     version = "2026.Q4"
-    default_persona = "finance"  # Use "risk" for Curve-Studio-first credit loss models
+    default_persona = Persona.FINANCE  # Use Persona.RISK for Curve-Studio-first credit loss models
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("scenario", pa.string(), role="scenario_axis", label="Scenario"),
-            tag_field("business_line", pa.string(), role="dimension", label="Business Line"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
-            tag_field("projection_year", pa.string(), role="time_axis", label="Projection Year"),
-            # Editable rate driver (shows in Driver curve)
+            tag_field("scenario", pa.string(), role=FieldRole.SCENARIO_AXIS, label="Scenario"),
+            tag_field("business_line", pa.string(), role=FieldRole.DIMENSION, label="Business Line"),
+            tag_field("quarter", pa.int32(), role=FieldRole.TIME_AXIS, label="Quarter", primary=True),
+            tag_field("projection_year", pa.string(), role=FieldRole.TIME_AXIS, label="Projection Year"),
+            # Shared rate driver (editable by both Risk/ALM and Finance)
             tag_field(
-                "deposit_beta", pa.float64(), role="input_metric", label="Deposit Beta",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="deposit_balance",
-                polarity="higher_is_worse", min_val=0.0, max_val=1.0,
+                "deposit_beta", pa.float64(), role=FieldRole.INPUT_METRIC, label="Deposit Beta",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="deposit_balance",
+                polarity=PolarityType.HIGHER_IS_WORSE, min_val=0.0, max_val=1.0,
+            ),
+            # Finance-only business volume lever (Risk receives HTTP 403 if targeting this)
+            tag_field(
+                "fee_multiplier", pa.float64(), role=FieldRole.INPUT_METRIC, label="Fee Multiplier",
+                editable=True, editable_by=[Persona.FINANCE],
+                unit=UnitType.RATIO, agg=AggType.WEIGHTED_AVG, weight_col="base_fee_income",
+                polarity=PolarityType.HIGHER_IS_BETTER, min_val=0.25, max_val=2.50,
             ),
             # Editable dollar overlay (targeted by inline P&L Breakback below)
             tag_field(
-                "opex_overlay", pa.float64(), role="input_metric", label="OpEx Overlay ($M)",
-                editable=True, unit="usd", agg="sum", weight_col="opex_weight",
-                polarity="higher_is_worse", min_val=-250.0, max_val=250.0,
+                "opex_overlay", pa.float64(), role=FieldRole.INPUT_METRIC, label="OpEx Overlay ($M)",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.USD, agg=AggType.SUM, weight_col="opex_weight",
+                polarity=PolarityType.HIGHER_IS_WORSE, min_val=-250.0, max_val=250.0,
             ),
             # Stacked Finance Statement rows (ordered by statement_order)
             tag_field(
-                "nii", pa.float64(), role="output_metric", label="Net Interest Income ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "nii", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Net Interest Income ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Revenue", statement_order=1,
             ),
             tag_field(
-                "non_interest_expense", pa.float64(), role="output_metric", label="Non-Interest Expense ($M)",
-                unit="usd", agg="sum", polarity="higher_is_worse",
+                "non_interest_expense", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Non-Interest Expense ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_WORSE,
                 statement_group="Expense", statement_order=2,
                 overlay_input="opex_overlay",  # Enables inline Breakback on this P&L row
             ),
             tag_field(
-                "ppnr", pa.float64(), role="output_metric", label="PPNR ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "ppnr", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="PPNR ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Summary", statement_order=3,  # Bold highlighted summary row
             ),
             tag_field(
-                "deposit_balance", pa.float64(), role="output_metric", label="Deposits ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "deposit_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Deposits ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Balance Sheet", statement_order=4,
             ),
-            tag_field("opex_weight", pa.float64(), role="internal", label="OpEx Weight"),
+            tag_field("opex_weight", pa.float64(), role=FieldRole.INTERNAL, label="OpEx Weight"),
         ])
 
     def evaluate(self, base_table: pa.Table, rules: list[AdjustmentRule], params=None) -> pa.Table:
         df = apply_rules_to_dataframe(
             base_table.to_pandas(),
             rules,
-            allowed_metrics={"deposit_beta", "opex_overlay"},
+            allowed_metrics={"deposit_beta", "fee_multiplier", "opex_overlay"},
             weight_cols={"deposit_beta": "deposit_balance", "opex_overlay": "opex_weight"},
             bounds=self.metric_bounds(),
         )
@@ -324,7 +347,7 @@ What the test suite verifies:
 - SR 11-7 Auditor Pack `.zip` export (`audit_manifest.json`, `rules.json`, `attribution_waterfall.csv`, `cohort_matrix.csv`)
 - Attribution waterfall reconciliation (`base + sum(deltas) == final`)
 - Mutable Draft lifecycle (`create → update → list → delete`) and immutable SR 11-7 commit persistence
-- Workbench global drafts/commits listing (`GET /api/drafts`, `GET /api/commits`) and persona/governance persistence (`persona`, `statement_group`, `statement_order`, `overlay_input`, `governance_metadata`)
+- Workbench global drafts/commits listing (`GET /api/drafts`, `GET /api/commits`), persona/governance persistence (`persona`, `statement_group`, `statement_order`, `overlay_input`, `governance_metadata`), and per-metric `editable_by` / `visible_to` separation-of-duties enforcement (HTTP `403` when a persona targets an unauthorized metric)
 - Strict column validation (rejecting unknown columns with HTTP `400`)
 - WCAG 2.1 AA automated accessibility audit (`axe-core`, 0 violations across Light & Dark themes, Risk & Finance sessions, and modals) and 14-inch laptop viewport verification (`1280×720`, `1440×820`)
 

@@ -24,9 +24,11 @@ Every `AdjustmentModel.describe()` returns a `pyarrow.Schema` whose fields carry
 | `statement_group` | String (e.g. `"Revenue"`, `"Expense"`, `"Summary"`) | Groups output metrics into stacked P&L / financial statement sections in `FinanceStatementGrid` (rows in `"Summary"` render bold with highlight tint). |
 | `statement_order` | Integer | Explicit row ordering for output metrics inside the Finance P&L Statement view. |
 | `overlay_input` | Editable `input_metric` name | Links a computed P&L output line (e.g. `non_interest_expense`) to its additive dollar overlay input (`opex_overlay`), enabling inline top-down Breakback edits directly in the statement grid. |
+| `editable_by` | `list[Persona]` (`[Persona.RISK, Persona.FINANCE]`) | Controls which persona(s) can adjust an `input_metric` (and its linked Breakback row). Filtered in the UI and enforced with HTTP `403` on the backend (`evaluate`, `attribution`, `drafts`, `commit`, `export-pack`). Defaults to both personas. |
+| `visible_to` | `list[Persona]` (`[Persona.RISK, Persona.FINANCE]`) | Controls which persona(s) see an `output_metric` in output pickers and statements (e.g., hiding low-level credit runoff diagnostics from Finance). Defaults to both personas. |
 | `hierarchy` | Dotted path (e.g. `portfolio.product`) | Optional hierarchy hint for drill-down / `Sub Rows` navigation. |
 
-In addition, each `AdjustmentModel` subclass may set `default_persona: Literal["risk", "finance"] = "risk"` (`"finance"` on `ppnr_9q`, `"risk"` on `retail_credit_9q` and `cre_stress_9q`) to auto-select the default modeller persona when starting a new session from the Adjustment Workbench.
+All role, persona, unit, aggregation, and polarity values are defined as Python 3.11 **`StrEnum` types** (`FieldRole`, `Persona`, `UnitType`, `AggType`, `PolarityType`) in `adjust_sdk` for IDE autocomplete and static type checking while serializing cleanly to plain strings in PyArrow metadata and JSON. Each `AdjustmentModel` subclass may also set `default_persona: Persona = Persona.RISK` (`Persona.FINANCE` on `ppnr_9q`, `Persona.RISK` on `retail_credit_9q` and `cre_stress_9q`) to auto-select the default modeller persona in the Adjustment Workbench.
 
 `extract_schema_manifest()` (`packages/adjust-sdk/adjust_sdk/schema.py`) decodes PyArrow's `bytes` metadata safely into a typed Pydantic `SchemaManifest`, returned alongside distinct `dimension_values` by `GET /api/sessions/{id}/schema`.
 

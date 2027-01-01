@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Lock, Plus, Trash2 } from "lucide-react";
 import { formatPeriodLabel } from "../api/client";
-import type {
-  AdjustmentRule,
-  AllocationType,
-  ColumnMeta,
-  OperationType,
-  SchemaResponse,
+import {
+  isEditableByPersona,
+  type AdjustmentRule,
+  type AllocationType,
+  type ColumnMeta,
+  type OperationType,
+  type PersonaType,
+  type SchemaResponse,
 } from "../api/types";
 
 interface RulesSidebarProps {
   schema: SchemaResponse;
+  persona: PersonaType;
   activeTimeAxis: string;
   activeScenario: string | null;
   rules: AdjustmentRule[];
@@ -77,6 +80,7 @@ function formatLockedScopesSummary(
 
 export function RulesSidebar({
   schema,
+  persona,
   activeTimeAxis,
   activeScenario,
   rules,
@@ -88,7 +92,10 @@ export function RulesSidebar({
   quickDraft,
 }: RulesSidebarProps) {
   const [tab, setTab] = useState<"diffs" | "form">("diffs");
-  const editableMetrics = schema.manifest.input_metrics.filter((m) => m.editable);
+  const editableMetrics = useMemo(
+    () => schema.manifest.input_metrics.filter((m) => isEditableByPersona(m, persona)),
+    [schema.manifest.input_metrics, persona],
+  );
   const regularDims = schema.manifest.dimensions;
   const periodVals = schema.dimension_values[activeTimeAxis] ?? [];
 

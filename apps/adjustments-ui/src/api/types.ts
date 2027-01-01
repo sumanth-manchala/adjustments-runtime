@@ -35,6 +35,20 @@ export interface ColumnMeta {
   statement_group?: string | null;
   statement_order?: number | null;
   overlay_input?: string | null;
+  editable_by?: PersonaType[];
+  visible_to?: PersonaType[];
+}
+
+export function isEditableByPersona(col: ColumnMeta | undefined, persona: PersonaType): boolean {
+  if (!col || !col.editable) return false;
+  if (!col.editable_by) return true;
+  return col.editable_by.includes(persona);
+}
+
+export function isVisibleToPersona(col: ColumnMeta | undefined, persona: PersonaType): boolean {
+  if (!col) return false;
+  if (!col.visible_to) return true;
+  return col.visible_to.includes(persona);
 }
 
 export interface SchemaManifest {

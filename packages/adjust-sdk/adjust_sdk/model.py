@@ -6,7 +6,7 @@ from typing import Any
 import pyarrow as pa
 
 from adjust_sdk.rules import AdjustmentRule
-from adjust_sdk.schema import PersonaType, SchemaManifest, extract_schema_manifest
+from adjust_sdk.schema import Persona, PersonaType, SchemaManifest, extract_schema_manifest
 
 
 class AdjustmentModel(ABC):
@@ -23,7 +23,7 @@ class AdjustmentModel(ABC):
     iceberg_table: str
     primary_metric: str
     version: str = "1.0.0"
-    default_persona: PersonaType = "risk"
+    default_persona: PersonaType = Persona.RISK
 
     @abstractmethod
     def describe(self) -> pa.Schema:

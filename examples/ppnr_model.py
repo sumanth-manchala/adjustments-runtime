@@ -6,7 +6,17 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
+from adjust_sdk import (
+    AdjustmentModel,
+    AdjustmentRule,
+    AggType,
+    FieldRole,
+    Persona,
+    PolarityType,
+    UnitType,
+    apply_rules_to_dataframe,
+    tag_field,
+)
 
 
 class PpnrModel(AdjustmentModel):
@@ -28,71 +38,75 @@ class PpnrModel(AdjustmentModel):
     iceberg_table = "ccar.ppnr_base"
     primary_metric = "ppnr"
     version = "2026.Q4"
-    default_persona = "finance"
+    default_persona = Persona.FINANCE
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("scenario", pa.string(), role="scenario_axis", label="Scenario", hierarchy="scenario"),
-            tag_field("business_line", pa.string(), role="dimension", label="Business Line", hierarchy="org.business_line"),
-            tag_field("legal_entity", pa.string(), role="dimension", label="Legal Entity", hierarchy="org.legal_entity"),
-            tag_field("product_line", pa.string(), role="dimension", label="Product Line", hierarchy="org.product_line"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
-            tag_field("projection_year", pa.string(), role="time_axis", label="Projection Year"),
+            tag_field("scenario", pa.string(), role=FieldRole.SCENARIO_AXIS, label="Scenario", hierarchy="scenario"),
+            tag_field("business_line", pa.string(), role=FieldRole.DIMENSION, label="Business Line", hierarchy="org.business_line"),
+            tag_field("legal_entity", pa.string(), role=FieldRole.DIMENSION, label="Legal Entity", hierarchy="org.legal_entity"),
+            tag_field("product_line", pa.string(), role=FieldRole.DIMENSION, label="Product Line", hierarchy="org.product_line"),
+            tag_field("quarter", pa.int32(), role=FieldRole.TIME_AXIS, label="Quarter", primary=True),
+            tag_field("projection_year", pa.string(), role=FieldRole.TIME_AXIS, label="Projection Year"),
             # Editable input metrics
             tag_field(
-                "deposit_beta", pa.float64(), role="input_metric", label="Deposit Beta",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="deposit_balance",
-                polarity="higher_is_worse", min_val=0.0, max_val=1.0,
+                "deposit_beta", pa.float64(), role=FieldRole.INPUT_METRIC, label="Deposit Beta",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="deposit_balance",
+                polarity=PolarityType.HIGHER_IS_WORSE, min_val=0.0, max_val=1.0,
             ),
             tag_field(
-                "loan_yield", pa.float64(), role="input_metric", label="Loan Yield (Ann.)",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="earning_assets",
-                polarity="higher_is_better", min_val=0.0, max_val=0.30,
+                "loan_yield", pa.float64(), role=FieldRole.INPUT_METRIC, label="Loan Yield (Ann.)",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="earning_assets",
+                polarity=PolarityType.HIGHER_IS_BETTER, min_val=0.0, max_val=0.30,
             ),
             tag_field(
-                "fee_multiplier", pa.float64(), role="input_metric", label="Fee Income Multiplier",
-                editable=True, unit="ratio", agg="weighted_avg", weight_col="base_fee_income",
-                polarity="higher_is_better", min_val=0.25, max_val=2.50,
+                "fee_multiplier", pa.float64(), role=FieldRole.INPUT_METRIC, label="Fee Income Multiplier",
+                editable=True, editable_by=[Persona.FINANCE],
+                unit=UnitType.RATIO, agg=AggType.WEIGHTED_AVG, weight_col="base_fee_income",
+                polarity=PolarityType.HIGHER_IS_BETTER, min_val=0.25, max_val=2.50,
             ),
             tag_field(
-                "opex_overlay", pa.float64(), role="input_metric", label="OpEx Overlay ($M)",
-                editable=True, unit="usd", agg="sum", weight_col="opex_weight",
-                polarity="higher_is_worse", min_val=-250.0, max_val=250.0,
+                "opex_overlay", pa.float64(), role=FieldRole.INPUT_METRIC, label="OpEx Overlay ($M)",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.USD, agg=AggType.SUM, weight_col="opex_weight",
+                polarity=PolarityType.HIGHER_IS_WORSE, min_val=-250.0, max_val=250.0,
             ),
             # Output metrics (earnings side: higher NII/Fees/PPNR = favorable)
             tag_field(
-                "nii", pa.float64(), role="output_metric", label="Net Interest Income ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "nii", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Net Interest Income ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Revenue", statement_order=1,
             ),
             tag_field(
-                "non_interest_income", pa.float64(), role="output_metric", label="Non-Interest Income ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "non_interest_income", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Non-Interest Income ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Revenue", statement_order=2,
             ),
             tag_field(
-                "non_interest_expense", pa.float64(), role="output_metric", label="Non-Interest Expense ($M)",
-                unit="usd", agg="sum", polarity="higher_is_worse",
+                "non_interest_expense", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Non-Interest Expense ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_WORSE,
                 statement_group="Expense", statement_order=3, overlay_input="opex_overlay",
             ),
             tag_field(
-                "ppnr", pa.float64(), role="output_metric", label="PPNR ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "ppnr", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="PPNR ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Summary", statement_order=4,
             ),
             tag_field(
-                "earning_assets", pa.float64(), role="output_metric", label="Earning Assets ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "earning_assets", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Earning Assets ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Balance Sheet", statement_order=5,
             ),
             tag_field(
-                "deposit_balance", pa.float64(), role="output_metric", label="Deposits ($M)",
-                unit="usd", agg="sum", polarity="higher_is_better",
+                "deposit_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Deposits ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, polarity=PolarityType.HIGHER_IS_BETTER,
                 statement_group="Balance Sheet", statement_order=6,
             ),
             # Internal helper columns preserved for exact weighting & pro-rata allocation
-            tag_field("base_fee_income", pa.float64(), role="internal", label="Base Fee Income"),
-            tag_field("opex_weight", pa.float64(), role="internal", label="OpEx Weight"),
+            tag_field("base_fee_income", pa.float64(), role=FieldRole.INTERNAL, label="Base Fee Income"),
+            tag_field("opex_weight", pa.float64(), role=FieldRole.INTERNAL, label="OpEx Weight"),
         ])
 
     def evaluate(

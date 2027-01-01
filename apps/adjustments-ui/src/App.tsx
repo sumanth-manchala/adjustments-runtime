@@ -3,13 +3,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Table } from "apache-arrow";
 import { ChevronDown, ChevronRight, Download, GitCompareArrows, Loader2, Trash2, X } from "lucide-react";
 import { api, formatMetric, isDeltaFavorable } from "./api/client";
-import type {
-  AdjustmentRule,
-  CommitResponse,
-  CompareSeries,
-  DraftResponse,
-  PersonaType,
-  SessionResponse,
+import {
+  isEditableByPersona,
+  isVisibleToPersona,
+  type AdjustmentRule,
+  type CommitResponse,
+  type CompareSeries,
+  type DraftResponse,
+  type PersonaType,
+  type SessionResponse,
 } from "./api/types";
 import { AccessibleModal } from "./components/AccessibleModal";
 import { AdjustmentWorkbench, type OpenSessionIntent } from "./components/AdjustmentWorkbench";
@@ -260,14 +262,24 @@ export default function App() {
     setFilters(initFilters);
 
     setActiveTimeAxis(schema.manifest.time_axis?.name ?? schema.manifest.time_axes[0]?.name ?? "");
-    const firstEditable = schema.manifest.input_metrics.find((m) => m.editable);
+    const firstEditable = schema.manifest.input_metrics.find((m) =>
+      isEditableByPersona(m, activePersona),
+    );
     setActiveInputMetric(firstEditable?.name ?? "");
     const firstDim = schema.manifest.dimensions[0]?.name ?? "";
     setGroupByDim(firstDim);
     setFinanceSubRowDim(firstDim || null);
     setDrillDownDim(null);
-    setActiveMetric(schema.primary_metric);
-  }, [schema?.session_id]);
+    const primaryCol = schema.manifest.columns[schema.primary_metric];
+    const firstVisibleOutput = schema.manifest.output_metrics.find((m) =>
+      isVisibleToPersona(m, activePersona),
+    );
+    setActiveMetric(
+      isVisibleToPersona(primaryCol, activePersona)
+        ? schema.primary_metric
+        : (firstVisibleOutput?.name ?? schema.primary_metric),
+    );
+  }, [schema?.session_id, activePersona]);
 
   useEffect(() => {
     if (drillDownDim && drillDownDim === groupByDim) {
@@ -305,7 +317,9 @@ export default function App() {
           drillDownDim && drillDownDim !== groupByDim && schema.manifest.columns[drillDownDim]
             ? drillDownDim
             : null;
-        const allOutputMetricNames = schema.manifest.output_metrics.map((m) => m.name);
+        const allOutputMetricNames = schema.manifest.output_metrics
+          .filter((m) => isVisibleToPersona(m, activePersona))
+          .map((m) => m.name);
         const activeFinSub =
           activePersona === "finance" &&
           financeSubRowDim &&
@@ -980,6 +994,7 @@ export default function App() {
                   outputMetrics={schema.manifest.output_metrics}
                   allColumns={schema.manifest.columns}
                   dimensions={schema.manifest.dimensions}
+                  persona={activePersona}
                   timeAxisName={activeTimeAxis}
                   activeMetric={activeMetric}
                   onSelectActiveMetric={setActiveMetric}
@@ -1103,6 +1118,7 @@ export default function App() {
         (schema ? (
           <RulesSidebar
             schema={schema}
+            persona={activePersona}
             activeTimeAxis={activeTimeAxis}
             activeScenario={activeScenario}
             rules={rules}

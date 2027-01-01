@@ -10,7 +10,7 @@ from typing import Any
 import pyarrow as pa
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from adjust_sdk import PersonaType
+from adjust_sdk import AdjustmentRule, Persona, SchemaManifest
 
 from app.api.schemas import (
     AttributionRequest,
@@ -46,10 +46,36 @@ def _arrow_ipc_response(table: pa.Table) -> Response:
     )
 
 
-def _normalize_persona(raw: str | None, default: PersonaType = "risk") -> PersonaType:
-    if raw in ("risk", "finance"):
-        return raw
+def _normalize_persona(raw: str | Persona | None, default: Persona = Persona.RISK) -> Persona:
+    if raw is None:
+        return default
+    val = str(raw)
+    if val in (Persona.RISK.value, Persona.FINANCE.value):
+        return Persona(val)
     return default
+
+
+def _validate_rules_for_persona(
+    manifest: SchemaManifest,
+    rules: list[AdjustmentRule],
+    persona: Persona,
+) -> None:
+    """Enforce SR 11-7 separation of duties: reject enabled rules targeting metrics outside editable_by."""
+    for rule in rules:
+        if not rule.enabled:
+            continue
+        col = manifest.columns.get(rule.target_metric)
+        if col is None:
+            continue
+        if persona not in col.editable_by:
+            allowed = ", ".join(p.value for p in col.editable_by) or "none"
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Metric '{col.name}' is not editable by '{persona.value}' persona "
+                    f"(allowed: {allowed})"
+                ),
+            )
 
 
 def _parse_json_dict(raw: str | None) -> dict[str, Any]:
@@ -235,7 +261,10 @@ def get_session_schema(request: Request, session_id: str) -> SchemaResponse:
 def evaluate_session(request: Request, session_id: str, body: EvaluateRequest) -> EvaluateResponse:
     rec = _get_session_or_404(request, session_id)
     worker = request.app.state.worker
+    session_persona = _normalize_persona(rec.persona)
     try:
+        manifest, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+        _validate_rules_for_persona(manifest, body.rules, session_persona)
         res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules, params=body.params)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -285,7 +314,10 @@ def query_session_arrow(request: Request, session_id: str, body: QueryRequest) -
 def attribution_waterfall(request: Request, session_id: str, body: AttributionRequest) -> AttributionResponse:
     rec = _get_session_or_404(request, session_id)
     worker = request.app.state.worker
+    session_persona = _normalize_persona(rec.persona)
     try:
+        manifest, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+        _validate_rules_for_persona(manifest, body.rules, session_persona)
         steps_raw = worker.compute_attribution(
             rec.model_id,
             int(rec.snapshot_id),
@@ -313,6 +345,9 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
         raise HTTPException(status_code=404, detail=f"Model '{rec.model_id}' not found")
     worker = request.app.state.worker
     SessionLocal = request.app.state.session_factory
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
+    manifest_schema, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+    _validate_rules_for_persona(manifest_schema, body.rules, resolved_persona)
 
     eval_res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules)
     metric = body.target_metric or model.primary_metric
@@ -333,7 +368,6 @@ def commit_adjustment_set(request: Request, session_id: str, body: CommitRequest
 
     commit_id = uuid.uuid4().hex[:16]
     rules_payload = [r.model_dump() for r in body.rules]
-    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
     governance_payload = body.governance_metadata or {}
 
     with SessionLocal() as db:
@@ -396,6 +430,9 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
         raise HTTPException(status_code=404, detail=f"Model '{rec.model_id}' not found")
     worker = request.app.state.worker
     SessionLocal = request.app.state.session_factory
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
+    manifest_schema, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+    _validate_rules_for_persona(manifest_schema, body.rules, resolved_persona)
 
     eval_res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules)
     metric = body.target_metric or model.primary_metric
@@ -414,7 +451,6 @@ def save_draft(request: Request, session_id: str, body: SaveDraftRequest) -> Dra
         "rule_count": len([r for r in body.rules if r.enabled]),
     }
     rules_payload = [r.model_dump() for r in body.rules]
-    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
     governance_payload = body.governance_metadata or {}
 
     with SessionLocal() as db:
@@ -633,7 +669,10 @@ def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest
     SessionLocal = request.app.state.session_factory
 
     metric = body.target_metric or model.primary_metric
+    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
     try:
+        manifest_schema, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
+        _validate_rules_for_persona(manifest_schema, body.rules, resolved_persona)
         eval_res = worker.evaluate(rec.model_id, int(rec.snapshot_id), body.rules)
         steps = worker.compute_attribution(
             rec.model_id,
@@ -642,7 +681,6 @@ def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest
             target_metric=metric,
             filters=body.filters,
         )
-        manifest_schema, _ = worker.get_schema_info(rec.model_id, int(rec.snapshot_id))
 
         pivot_cols: list[str] = []
         for col in body.group_by:
@@ -674,7 +712,6 @@ def export_audit_pack(request: Request, session_id: str, body: ExportPackRequest
         "rule_count": len([r for r in body.rules if r.enabled]),
     }
 
-    resolved_persona = _normalize_persona(body.persona, default=_normalize_persona(rec.persona))
     governance_payload = body.governance_metadata or {}
 
     audit_manifest = {

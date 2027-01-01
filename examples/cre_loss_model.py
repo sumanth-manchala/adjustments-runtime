@@ -6,7 +6,16 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
+from adjust_sdk import (
+    AdjustmentModel,
+    AdjustmentRule,
+    AggType,
+    FieldRole,
+    Persona,
+    UnitType,
+    apply_rules_to_dataframe,
+    tag_field,
+)
 
 
 class CreLossModel(AdjustmentModel):
@@ -25,55 +34,60 @@ class CreLossModel(AdjustmentModel):
     iceberg_table = "ccar.cre_stress_base"
     primary_metric = "expected_loss"
     version = "2026.Q4"
-    default_persona = "risk"
+    default_persona = Persona.RISK
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("macro_scenario", pa.string(), role="scenario_axis", label="Macro Scenario", hierarchy="scenario"),
-            tag_field("property_type", pa.string(), role="dimension", label="Property Type", hierarchy="cre.property_type"),
-            tag_field("metro_tier", pa.string(), role="dimension", label="Metro Tier", hierarchy="cre.metro_tier"),
-            tag_field("ltv_bucket", pa.string(), role="dimension", label="LTV Bucket", hierarchy="credit.ltv_bucket"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
-            # Editable input metrics
+            tag_field("macro_scenario", pa.string(), role=FieldRole.SCENARIO_AXIS, label="Macro Scenario", hierarchy="scenario"),
+            tag_field("property_type", pa.string(), role=FieldRole.DIMENSION, label="Property Type", hierarchy="cre.property_type"),
+            tag_field("metro_tier", pa.string(), role=FieldRole.DIMENSION, label="Metro Tier", hierarchy="cre.metro_tier"),
+            tag_field("ltv_bucket", pa.string(), role=FieldRole.DIMENSION, label="LTV Bucket", hierarchy="credit.ltv_bucket"),
+            tag_field("quarter", pa.int32(), role=FieldRole.TIME_AXIS, label="Quarter", primary=True),
+            # Editable input metrics (statistical inputs restricted to Risk; loss overlay shared)
             tag_field(
-                "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="ead",
+                "pd", pa.float64(), role=FieldRole.INPUT_METRIC, label="PD (Quarterly)",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="ead",
                 min_val=0.0, max_val=0.95,
             ),
             tag_field(
-                "lgd", pa.float64(), role="input_metric", label="Base LGD",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="default_ead",
+                "lgd", pa.float64(), role=FieldRole.INPUT_METRIC, label="Base LGD",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="default_ead",
                 min_val=0.0, max_val=0.95,
             ),
             tag_field(
-                "noi_haircut", pa.float64(), role="input_metric", label="NOI Haircut",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="ead",
+                "noi_haircut", pa.float64(), role=FieldRole.INPUT_METRIC, label="NOI Haircut",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="ead",
                 min_val=0.0, max_val=0.90,
             ),
             tag_field(
-                "loss_overlay", pa.float64(), role="input_metric", label="Loss Overlay ($M)",
-                editable=True, unit="usd", agg="sum", weight_col="el_weight",
+                "loss_overlay", pa.float64(), role=FieldRole.INPUT_METRIC, label="Loss Overlay ($M)",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.USD, agg=AggType.SUM, weight_col="el_weight",
                 min_val=-200.0, max_val=200.0,
             ),
             # Computed output metrics
             tag_field(
-                "ead", pa.float64(), role="output_metric", label="Exposure at Default ($M)",
-                unit="usd", agg="sum", statement_group="Exposure", statement_order=1,
+                "ead", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Exposure at Default ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Exposure", statement_order=1,
             ),
             tag_field(
-                "default_ead", pa.float64(), role="output_metric", label="Defaulted EAD ($M)",
-                unit="usd", agg="sum", statement_group="Exposure", statement_order=2,
+                "default_ead", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Defaulted EAD ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Exposure", statement_order=2,
+                visible_to=[Persona.RISK],
             ),
             tag_field(
-                "expected_loss", pa.float64(), role="output_metric", label="Expected Loss ($M)",
-                unit="usd", agg="sum", statement_group="Credit Losses", statement_order=3,
+                "expected_loss", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Expected Loss ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Credit Losses", statement_order=3,
                 overlay_input="loss_overlay",
             ),
             tag_field(
-                "rwa_impact", pa.float64(), role="output_metric", label="RWA Impact ($M)",
-                unit="usd", agg="sum", statement_group="Summary", statement_order=4,
+                "rwa_impact", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="RWA Impact ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Summary", statement_order=4,
             ),
-            tag_field("el_weight", pa.float64(), role="internal", label="Base EL Weight"),
+            tag_field("el_weight", pa.float64(), role=FieldRole.INTERNAL, label="Base EL Weight"),
         ])
 
     def evaluate(

@@ -798,3 +798,77 @@ def test_persona_sessions_statement_metadata_and_governance(client: TestClient):
         json={"model_id": "retail_credit_9q", "persona": "finance"},
     ).json()
     assert s_override["persona"] == "finance"
+    retail_fin_sid = s_override["session_id"]
+
+    # Verify editable_by and visible_to metadata on retail_credit_9q
+    r_schema = client.get(f"/api/sessions/{retail_fin_sid}/schema").json()["manifest"]["columns"]
+    assert r_schema["pd"]["editable_by"] == ["risk"]
+    assert r_schema["nco_overlay"]["editable_by"] == ["risk", "finance"]
+    assert r_schema["default_balance"]["visible_to"] == ["risk"]
+    assert r_schema["nco"]["visible_to"] == ["risk", "finance"]
+
+    # Finance persona cannot edit Risk-only `pd` -> HTTP 403
+    forbid_resp = client.post(
+        f"/api/sessions/{retail_fin_sid}/evaluate",
+        json={
+            "rules": [
+                {
+                    "id": "r_forbid",
+                    "name": "Unauthorized PD shock",
+                    "enabled": True,
+                    "filters": {"scenario": ["Severely Adverse"]},
+                    "target_metric": "pd",
+                    "operation": "multiply",
+                    "value": 1.2,
+                    "allocation": "direct",
+                }
+            ]
+        },
+    )
+    assert forbid_resp.status_code == 403
+    assert "not editable by 'finance'" in forbid_resp.json()["detail"]
+
+    # Finance persona CAN edit shared `nco_overlay` -> HTTP 200
+    allow_resp = client.post(
+        f"/api/sessions/{retail_fin_sid}/evaluate",
+        json={
+            "rules": [
+                {
+                    "id": "r_allow",
+                    "name": "Allowed NCO overlay",
+                    "enabled": True,
+                    "filters": {"scenario": ["Severely Adverse"], "quarter": [4]},
+                    "target_metric": "nco_overlay",
+                    "operation": "add",
+                    "value": 10.0,
+                    "allocation": "pro_rata",
+                }
+            ]
+        },
+    )
+    assert allow_resp.status_code == 200
+
+    # Risk persona on ppnr_9q cannot edit Finance-only `fee_multiplier` -> HTTP 403
+    s_ppnr_risk = client.post(
+        "/api/sessions",
+        json={"model_id": "ppnr_9q", "persona": "risk"},
+    ).json()
+    ppnr_risk_forbid = client.post(
+        f"/api/sessions/{s_ppnr_risk['session_id']}/evaluate",
+        json={
+            "rules": [
+                {
+                    "id": "p_forbid",
+                    "name": "Unauthorized fee multiplier",
+                    "enabled": True,
+                    "filters": {"scenario": ["Severely Adverse"]},
+                    "target_metric": "fee_multiplier",
+                    "operation": "multiply",
+                    "value": 1.1,
+                    "allocation": "direct",
+                }
+            ]
+        },
+    )
+    assert ppnr_risk_forbid.status_code == 403
+    assert "not editable by 'risk'" in ppnr_risk_forbid.json()["detail"]

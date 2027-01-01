@@ -11,7 +11,14 @@ import {
 } from "ag-grid-community";
 import { ChevronDown, ChevronRight, Download, Lock, Pencil, Unlock, X } from "lucide-react";
 import { formatMetric, formatPeriodLabel, isDeltaFavorable } from "../api/client";
-import type { AdjustmentRule, AllocationType, ColumnMeta } from "../api/types";
+import {
+  isEditableByPersona,
+  isVisibleToPersona,
+  type AdjustmentRule,
+  type AllocationType,
+  type ColumnMeta,
+  type PersonaType,
+} from "../api/types";
 
 interface FinanceStatementGridProps {
   statementTable: Table | null;
@@ -19,6 +26,7 @@ interface FinanceStatementGridProps {
   outputMetrics: ColumnMeta[];
   allColumns: Record<string, ColumnMeta>;
   dimensions: ColumnMeta[];
+  persona: PersonaType;
   timeAxisName: string;
   activeMetric: string;
   onSelectActiveMetric: (metricName: string) => void;
@@ -97,6 +105,7 @@ export function FinanceStatementGrid({
   outputMetrics,
   allColumns,
   dimensions,
+  persona,
   timeAxisName,
   activeMetric,
   onSelectActiveMetric,
@@ -138,13 +147,15 @@ export function FinanceStatementGrid({
   }, [editing]);
 
   const sortedMetrics = useMemo(() => {
-    return [...outputMetrics].sort((a, b) => {
-      const ao = a.statement_order ?? 999;
-      const bo = b.statement_order ?? 999;
-      if (ao !== bo) return ao - bo;
-      return a.label.localeCompare(b.label);
-    });
-  }, [outputMetrics]);
+    return outputMetrics
+      .filter((m) => isVisibleToPersona(m, persona))
+      .sort((a, b) => {
+        const ao = a.statement_order ?? 999;
+        const bo = b.statement_order ?? 999;
+        if (ao !== bo) return ao - bo;
+        return a.label.localeCompare(b.label);
+      });
+  }, [outputMetrics, persona]);
 
   const lockedPeriodSet = useMemo(() => new Set(lockedPeriods.map(String)), [lockedPeriods]);
   const lockedSubSet = useMemo(() => new Set(lockedSubVals), [lockedSubVals]);
@@ -297,6 +308,8 @@ export function FinanceStatementGrid({
       const deltaPct = Math.abs(baseTotal) > 1e-12 ? deltaTotal / Math.abs(baseTotal) : 0;
       const isSummary = (m.statement_group ?? "").toLowerCase() === "summary";
       const overlayInput = m.overlay_input ?? null;
+      const overlayCol = overlayInput ? allColumns[overlayInput] : undefined;
+      const isEditable = Boolean(overlayInput && isEditableByPersona(overlayCol, persona));
 
       return {
         __rowId: rowId,
@@ -307,8 +320,8 @@ export function FinanceStatementGrid({
         __label: label,
         __subVal: subVal,
         __isSummary: isSummary,
-        __editable: Boolean(overlayInput),
-        __overlayInput: overlayInput,
+        __editable: isEditable,
+        __overlayInput: isEditable ? overlayInput : null,
         __childCount: childCount,
         __isExpanded: isExpanded,
         __isLocked: subVal !== null && lockedSubSet.has(subVal),

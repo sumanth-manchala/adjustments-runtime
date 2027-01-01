@@ -6,7 +6,16 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 
-from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
+from adjust_sdk import (
+    AdjustmentModel,
+    AdjustmentRule,
+    AggType,
+    FieldRole,
+    Persona,
+    UnitType,
+    apply_rules_to_dataframe,
+    tag_field,
+)
 
 COHORT_KEYS = ["scenario", "product", "fico_band", "vintage", "region"]
 
@@ -23,70 +32,76 @@ class RetailCreditModel(AdjustmentModel):
     iceberg_table = "ccar.retail_credit_base"
     primary_metric = "nco"
     version = "2026.Q4"
-    default_persona = "risk"
+    default_persona = Persona.RISK
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("scenario", pa.string(), role="scenario_axis", label="Scenario", hierarchy="scenario"),
-            tag_field("product", pa.string(), role="dimension", label="Product", hierarchy="portfolio.product"),
-            tag_field("fico_band", pa.string(), role="dimension", label="FICO Band", hierarchy="credit.fico_band"),
-            tag_field("vintage", pa.string(), role="dimension", label="Vintage", hierarchy="cohort.vintage"),
-            tag_field("region", pa.string(), role="dimension", label="Region", hierarchy="geo.region"),
-            tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
-            tag_field("projection_year", pa.string(), role="time_axis", label="Projection Year"),
-            # Editable input assumptions
+            tag_field("scenario", pa.string(), role=FieldRole.SCENARIO_AXIS, label="Scenario", hierarchy="scenario"),
+            tag_field("product", pa.string(), role=FieldRole.DIMENSION, label="Product", hierarchy="portfolio.product"),
+            tag_field("fico_band", pa.string(), role=FieldRole.DIMENSION, label="FICO Band", hierarchy="credit.fico_band"),
+            tag_field("vintage", pa.string(), role=FieldRole.DIMENSION, label="Vintage", hierarchy="cohort.vintage"),
+            tag_field("region", pa.string(), role=FieldRole.DIMENSION, label="Region", hierarchy="geo.region"),
+            tag_field("quarter", pa.int32(), role=FieldRole.TIME_AXIS, label="Quarter", primary=True),
+            tag_field("projection_year", pa.string(), role=FieldRole.TIME_AXIS, label="Projection Year"),
+            # Editable input assumptions (statistical rates restricted to Risk; NCO overlay shared)
             tag_field(
-                "pd", pa.float64(), role="input_metric", label="PD (Quarterly)",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="start_balance",
+                "pd", pa.float64(), role=FieldRole.INPUT_METRIC, label="PD (Quarterly)",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="start_balance",
                 min_val=0.0, max_val=0.99,
             ),
             tag_field(
-                "lgd", pa.float64(), role="input_metric", label="LGD",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="default_balance",
+                "lgd", pa.float64(), role=FieldRole.INPUT_METRIC, label="LGD",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="default_balance",
                 min_val=0.0, max_val=1.0,
             ),
             tag_field(
-                "prepay_rate", pa.float64(), role="input_metric", label="Prepay Rate",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="start_balance",
+                "prepay_rate", pa.float64(), role=FieldRole.INPUT_METRIC, label="Prepay Rate",
+                editable=True, editable_by=[Persona.RISK],
+                unit=UnitType.PCT, agg=AggType.WEIGHTED_AVG, weight_col="start_balance",
                 min_val=0.0, max_val=0.99,
             ),
             tag_field(
-                "nco_overlay", pa.float64(), role="input_metric", label="NCO Overlay ($M)",
-                editable=True, unit="usd", agg="sum", weight_col="nco_weight",
+                "nco_overlay", pa.float64(), role=FieldRole.INPUT_METRIC, label="NCO Overlay ($M)",
+                editable=True, editable_by=[Persona.RISK, Persona.FINANCE],
+                unit=UnitType.USD, agg=AggType.SUM, weight_col="nco_weight",
                 min_val=-200.0, max_val=200.0,
             ),
-            # Computed output metrics
+            # Computed output metrics (low-level runoff diagnostics visible to Risk only)
             tag_field(
-                "start_balance", pa.float64(), role="output_metric", label="Start Balance ($M)",
-                unit="usd", agg="sum", statement_group="Balances", statement_order=1,
+                "start_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Start Balance ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Balances", statement_order=1,
             ),
             tag_field(
-                "default_balance", pa.float64(), role="output_metric", label="Default Balance ($M)",
-                unit="usd", agg="sum", statement_group="Balances", statement_order=2,
+                "default_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Default Balance ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Balances", statement_order=2,
+                visible_to=[Persona.RISK],
             ),
             tag_field(
-                "prepay_balance", pa.float64(), role="output_metric", label="Prepay Balance ($M)",
-                unit="usd", agg="sum", statement_group="Balances", statement_order=3,
+                "prepay_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Prepay Balance ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Balances", statement_order=3,
+                visible_to=[Persona.RISK],
             ),
             tag_field(
-                "end_balance", pa.float64(), role="output_metric", label="End Balance ($M)",
-                unit="usd", agg="sum", statement_group="Balances", statement_order=4,
+                "end_balance", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="End Balance ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Balances", statement_order=4,
             ),
             tag_field(
-                "nco", pa.float64(), role="output_metric", label="Net Charge-Offs ($M)",
-                unit="usd", agg="sum", statement_group="Credit Losses", statement_order=5,
+                "nco", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Net Charge-Offs ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Credit Losses", statement_order=5,
                 overlay_input="nco_overlay",
             ),
             tag_field(
-                "acl", pa.float64(), role="output_metric", label="Allowance / ACL ($M)",
-                unit="usd", agg="sum", statement_group="Reserves & Provision", statement_order=6,
+                "acl", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Allowance / ACL ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Reserves & Provision", statement_order=6,
             ),
             tag_field(
-                "provision", pa.float64(), role="output_metric", label="Provision ($M)",
-                unit="usd", agg="sum", statement_group="Summary", statement_order=7,
+                "provision", pa.float64(), role=FieldRole.OUTPUT_METRIC, label="Provision ($M)",
+                unit=UnitType.USD, agg=AggType.SUM, statement_group="Summary", statement_order=7,
             ),
             # Internal helper columns preserved for downstream weighted allocation
-            tag_field("nco_weight", pa.float64(), role="internal", label="Base NCO Weight"),
+            tag_field("nco_weight", pa.float64(), role=FieldRole.INTERNAL, label="Base NCO Weight"),
         ])
 
     def evaluate(
