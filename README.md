@@ -192,42 +192,110 @@ You can also persist custom defaults (`STORAGE_MODE`, `PGPORT`, `DATABASE_URL`, 
 
 ---
 
-## Onboarding a New Model (`adjust-sdk`)
+## Model Author Guide (`adjust-sdk`)
 
-Any model team plugs into the platform by implementing `AdjustmentModel` and annotating its output `pyarrow.Schema` with semantic metadata:
+Model teams write **zero React/UI code**. Any Python model plugs into both the **Risk** and **Finance** workspaces by subclassing `AdjustmentModel` (`packages/adjust-sdk/adjust_sdk/model.py`), annotating its output `pyarrow.Schema` with `tag_field(...)`, and registering the class in `services/adjustments-runtime/app/registry.py`.
+
+### Risk vs. Finance Workspace Behavior
+
+Both personas run on the exact same FastAPI runtime, DuckDB pivot engine, and Arrow IPC stream—only the primary canvas, editing flow, and publish governance fields adapt:
+
+| Capability | Risk Modeller (`persona="risk"`) | Finance Modeller (`persona="finance"`) |
+| :--- | :--- | :--- |
+| **Primary surface** | **Curve Studio** (SVG curve shaping) + **Output Impact** at top, single-metric **Cohort Matrix** below | **Stacked P&L & Balance Statement** (`FinanceStatementGrid`) at top, collapsible **Driver curve** drawer + **Output Impact** below |
+| **Arrow query** | Single selected `output_metric` pivoted by `Rows` / `Sub Rows` × period | Single multi-metric query fetching **all** `output_metrics` stacked by `statement_group` & `statement_order` |
+| **Primary edit flow** | Curve drags, shapers (`×1.25`, `+50 bps`, `Ramp`), Excel vector paste, Precision Form | **Inline top-down Breakback** directly on statement cells with `overlay_input` (target total or `+/-` delta, `Pro-rata` / `Equal split` / `Weight column`, period & sub-row Hold locks) |
+| **Sidebar inputs** | Flat list of editable inputs | Grouped into **Rate & Volume Drivers** (`weighted_avg`) vs. **Dollar Overlays (\$M)** (`sum`) |
+| **Publish governance** (`governance_metadata`) | SR 11-7 limitation, Materiality tier, Sunset review cycle | GL / FR Y-14A schedule line, Variance category, ALCO / CFO approver |
+
+### Schema Tags That Drive the UI
+
+| Class / `tag_field(...)` Option | What It Renders in the UI |
+| :--- | :--- |
+| `default_persona = "risk" \| "finance"` | Auto-selects the default persona in **+ New adjustment** (users can still override per session). |
+| `role="scenario_axis"` | Populates the **Scenario** picker in `SessionSidebar` (scales to unlimited Fed + internal scenarios). |
+| `role="dimension"` | Populates collapsible multi-select **Slices** accordions, **Rows**, and **Sub Rows** in AG Grid. |
+| `role="time_axis"` (`primary=True`) | Drives the X-axis / period columns (`Q1–Q9`, `Y1–Y3`, etc.); declaring >1 enables the **X-axis** switcher. |
+| `role="input_metric"`, `editable=True` | Enables Curve Studio / Driver curve & Precision Form editing (`unit`, `agg`, `weight_col`, `min_val`/`max_val` guardrails). |
+| `role="output_metric"` | Renders Hero KPI, Trajectory & SR 11-7 Waterfall, Cohort Matrix, and Finance Statement rows (`polarity="higher_is_better"` flips green/red delta colors). |
+| `statement_group`, `statement_order` | Groups and orders rows inside the Finance **P&L & Balance Statement** (`statement_group="Summary"` auto-highlights bold summary lines like `PPNR`). |
+| `overlay_input="<input_name>"` | Marks a statement row as **inline-editable (`Edit` badge)** so double-clicking / pressing `Enter` emits `AdjustmentRule` breakback overlays into `<input_name>`. |
+| `role="internal"` | Preserves helper weighting columns (e.g., `opex_weight`, `nco_weight`) for `pro_rata` / `weighted_avg` math while keeping them hidden from UI menus. |
+
+### Minimal Example (Finance PPNR / Statement-Ready Model)
 
 ```python
 import pyarrow as pa
 from adjust_sdk import AdjustmentModel, AdjustmentRule, apply_rules_to_dataframe, tag_field
 
 
-class MyRiskModel(AdjustmentModel):
-    model_id = "my_risk_model_9q"
-    display_name = "My Risk Model (9Q)"
-    description = "Post-aggregation waterfall entrypoint."
-    iceberg_table = "ccar.my_risk_base"
-    primary_metric = "expected_loss"
+class MyPpnrModel(AdjustmentModel):
+    model_id = "my_ppnr_9q"
+    display_name = "My PPNR Model (9Q)"
+    description = "Earnings projection with deposit beta driver and top-down OpEx breakback."
+    iceberg_table = "ccar.my_ppnr_base"
+    primary_metric = "ppnr"
+    version = "2026.Q4"
+    default_persona = "finance"  # Use "risk" for Curve-Studio-first credit loss models
 
     def describe(self) -> pa.Schema:
         return pa.schema([
-            tag_field("macro_scenario", pa.string(), role="scenario_axis", label="Macro Scenario"),
-            tag_field("segment", pa.string(), role="dimension", label="Segment"),
+            tag_field("scenario", pa.string(), role="scenario_axis", label="Scenario"),
+            tag_field("business_line", pa.string(), role="dimension", label="Business Line"),
             tag_field("quarter", pa.int32(), role="time_axis", label="Quarter", primary=True),
             tag_field("projection_year", pa.string(), role="time_axis", label="Projection Year"),
+            # Editable rate driver (shows in Driver curve)
             tag_field(
-                "pd", pa.float64(), role="input_metric", label="PD",
-                editable=True, unit="pct", agg="weighted_avg", weight_col="exposure",
+                "deposit_beta", pa.float64(), role="input_metric", label="Deposit Beta",
+                editable=True, unit="pct", agg="weighted_avg", weight_col="deposit_balance",
+                polarity="higher_is_worse", min_val=0.0, max_val=1.0,
             ),
-            tag_field("exposure", pa.float64(), role="output_metric", label="Exposure ($M)", unit="usd", agg="sum"),
-            tag_field("expected_loss", pa.float64(), role="output_metric", label="Expected Loss ($M)", unit="usd", agg="sum"),
+            # Editable dollar overlay (targeted by inline P&L Breakback below)
+            tag_field(
+                "opex_overlay", pa.float64(), role="input_metric", label="OpEx Overlay ($M)",
+                editable=True, unit="usd", agg="sum", weight_col="opex_weight",
+                polarity="higher_is_worse", min_val=-250.0, max_val=250.0,
+            ),
+            # Stacked Finance Statement rows (ordered by statement_order)
+            tag_field(
+                "nii", pa.float64(), role="output_metric", label="Net Interest Income ($M)",
+                unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Revenue", statement_order=1,
+            ),
+            tag_field(
+                "non_interest_expense", pa.float64(), role="output_metric", label="Non-Interest Expense ($M)",
+                unit="usd", agg="sum", polarity="higher_is_worse",
+                statement_group="Expense", statement_order=2,
+                overlay_input="opex_overlay",  # Enables inline Breakback on this P&L row
+            ),
+            tag_field(
+                "ppnr", pa.float64(), role="output_metric", label="PPNR ($M)",
+                unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Summary", statement_order=3,  # Bold highlighted summary row
+            ),
+            tag_field(
+                "deposit_balance", pa.float64(), role="output_metric", label="Deposits ($M)",
+                unit="usd", agg="sum", polarity="higher_is_better",
+                statement_group="Balance Sheet", statement_order=4,
+            ),
+            tag_field("opex_weight", pa.float64(), role="internal", label="OpEx Weight"),
         ])
 
     def evaluate(self, base_table: pa.Table, rules: list[AdjustmentRule], params=None) -> pa.Table:
-        df = apply_rules_to_dataframe(base_table.to_pandas(), rules, allowed_metrics={"pd"})
+        df = apply_rules_to_dataframe(
+            base_table.to_pandas(),
+            rules,
+            allowed_metrics={"deposit_beta", "opex_overlay"},
+            weight_cols={"deposit_beta": "deposit_balance", "opex_overlay": "opex_weight"},
+            bounds=self.metric_bounds(),
+        )
         df["projection_year"] = df["quarter"].astype(int).map(lambda q: f"Y{(q - 1) // 4 + 1}")
-        df["expected_loss"] = df["exposure"] * df["pd"]
+        df["non_interest_expense"] = df["base_opex"] + df["opex_overlay"]
+        df["ppnr"] = df["nii"] - df["non_interest_expense"]
         return pa.Table.from_pandas(df, schema=self.describe(), preserve_index=False)
 ```
+
+Then register an instance in `create_default_registry()` inside `services/adjustments-runtime/app/registry.py` and seed its base cohort table in Apache Iceberg (see [`examples/ppnr_model.py`](examples/ppnr_model.py), [`examples/retail_credit_model.py`](examples/retail_credit_model.py), and [`examples/cre_loss_model.py`](examples/cre_loss_model.py) for complete reference models).
 
 ---
 
