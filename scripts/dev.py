@@ -6,16 +6,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+IS_WINDOWS = os.name == "nt"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PG_SCRIPT = PROJECT_ROOT / "scripts" / "pg_local.py"
 UI_DIR = PROJECT_ROOT / "apps" / "adjustments-ui"
 VALID_MODES = ("postgres_local", "local", "postgres_rustfs")
+
+
+def _bin(name: str) -> str:
+    return shutil.which(name) or name
 
 
 def _is_root() -> bool:
@@ -90,10 +96,13 @@ def _run(cmd: list[str], env: dict[str, str] | None = None) -> None:
 def _terminate_procs(procs: list[subprocess.Popen[bytes]]) -> None:
     for proc in procs:
         if proc.poll() is None:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            if IS_WINDOWS:
+                proc.terminate()
+            else:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
     deadline = time.monotonic() + 5.0
     for proc in procs:
         remaining = max(0.0, deadline - time.monotonic())
@@ -101,10 +110,13 @@ def _terminate_procs(procs: list[subprocess.Popen[bytes]]) -> None:
             try:
                 proc.wait(timeout=remaining)
             except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
+                if IS_WINDOWS:
+                    proc.kill()
+                else:
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
 
 
 def cmd_setup(args: argparse.Namespace) -> None:
@@ -112,7 +124,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     env = _build_env(mode, args.pg_port)
 
     if not args.skip_ui:
-        _run(["pnpm", "--dir", str(UI_DIR), "install"], env=env)
+        _run([_bin("pnpm"), "--dir", str(UI_DIR), "install"], env=env)
 
     if mode == "postgres_local":
         _run([sys.executable, str(PG_SCRIPT), "init"], env=env)
@@ -194,7 +206,7 @@ def cmd_start(args: argparse.Namespace) -> None:
             (
                 "ui",
                 [
-                    "pnpm",
+                    _bin("pnpm"),
                     "--dir",
                     str(UI_DIR),
                     "exec",
@@ -223,13 +235,20 @@ def cmd_start(args: argparse.Namespace) -> None:
         _terminate_procs(procs)
 
     signal.signal(signal.SIGINT, _handle_stop)
-    signal.signal(signal.SIGTERM, _handle_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_stop)
 
     try:
         for _name, cmd in commands:
-            procs.append(
-                subprocess.Popen(cmd, cwd=PROJECT_ROOT, env=env, start_new_session=True)
-            )
+            if IS_WINDOWS:
+                creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                procs.append(
+                    subprocess.Popen(cmd, cwd=PROJECT_ROOT, env=env, creationflags=creationflags)
+                )
+            else:
+                procs.append(
+                    subprocess.Popen(cmd, cwd=PROJECT_ROOT, env=env, start_new_session=True)
+                )
         exit_code = 0
         while not stopping:
             for proc in procs:
@@ -249,7 +268,7 @@ def cmd_start(args: argparse.Namespace) -> None:
 def cmd_check(args: argparse.Namespace) -> None:
     _run(
         [
-            "ty",
+            _bin("ty"),
             "check",
             "packages/adjust-sdk",
             "examples",
@@ -267,7 +286,7 @@ def cmd_check(args: argparse.Namespace) -> None:
             env=_build_env("postgres_local", args.pg_port),
         )
     if not args.skip_ui:
-        _run(["pnpm", "--dir", str(UI_DIR), "run", "build"])
+        _run([_bin("pnpm"), "--dir", str(UI_DIR), "run", "build"])
 
 
 def _add_storage_flags(parser: argparse.ArgumentParser) -> None:

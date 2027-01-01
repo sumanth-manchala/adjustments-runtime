@@ -3,7 +3,7 @@ name = "ccar-adjustments-platform"
 version = "0.1.0"
 description = "Generic CCAR forecast adjustment platform (FastAPI + PyIceberg PostgreSQL SqlCatalog + DuckDB + Arrow + React/ECharts/AG Grid)"
 channels = ["conda-forge"]
-platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
+platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64", "win-64"]
 
 [dependencies]
 python = "3.11.*"
@@ -34,6 +34,9 @@ adjust-sdk = { path = "./packages/adjust-sdk", editable = true }
 
 [activation.env]
 PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/services/adjustments-runtime"
+
+[target.win-64.activation.env]
+PYTHONPATH = "$PIXI_PROJECT_ROOT;$PIXI_PROJECT_ROOT/services/adjustments-runtime"
 
 [tasks]
 setup = "python scripts/dev.py setup"

@@ -4,16 +4,23 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
+IS_WINDOWS = os.name == "nt"
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 PGDATA = PROJECT_ROOT / ".local_data" / "pgdata"
 PGLOG = PROJECT_ROOT / ".local_data" / "postgres.log"
 WAREHOUSE = PROJECT_ROOT / ".local_data" / "warehouse"
 PGHOST = "127.0.0.1"
+
+
+def _bin(name: str) -> str:
+    return shutil.which(name) or name
 
 
 def _uid() -> int:
@@ -34,12 +41,14 @@ def _require_non_root() -> None:
 
 
 def _config() -> tuple[Path, int, str, str, str]:
-    pgrun = Path(os.environ.get("PGRUN", f"/tmp/ccar-pgrun-{_uid()}"))
+    default_pgrun = Path(tempfile.gettempdir()) / f"ccar-pgrun-{_uid()}"
+    pgrun = Path(os.environ.get("PGRUN", str(default_pgrun)))
     pgport = int(os.environ.get("PGPORT", "54320"))
     db_user = os.environ.get("CCAR_PG_USER", "ccar")
     db_pass = os.environ.get("CCAR_PG_PASSWORD", "ccar_pass")
     db_name = os.environ.get("CCAR_PG_DB", "ccar_platform")
-    pgrun.mkdir(parents=True, exist_ok=True)
+    if not IS_WINDOWS:
+        pgrun.mkdir(parents=True, exist_ok=True)
     WAREHOUSE.mkdir(parents=True, exist_ok=True)
     return pgrun, pgport, db_user, db_pass, db_name
 
@@ -48,7 +57,7 @@ def _pg_running() -> bool:
     if not (PGDATA / "PG_VERSION").exists():
         return False
     res = subprocess.run(
-        ["pg_ctl", "-D", str(PGDATA), "status"],
+        [_bin("pg_ctl"), "-D", str(PGDATA), "status"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -71,21 +80,22 @@ def start_cluster() -> None:
         raise SystemExit(
             f"PostgreSQL cluster not initialized at {PGDATA}. Run: pixi run pg-init"
         )
+    pg_opts = f"-h {PGHOST} -p {pgport}" if IS_WINDOWS else f"-k {pgrun} -h {PGHOST} -p {pgport}"
     _run(
         [
-            "pg_ctl",
+            _bin("pg_ctl"),
             "-D",
             str(PGDATA),
             "-l",
             str(PGLOG),
             "-o",
-            f"-k {pgrun} -h {PGHOST} -p {pgport}",
+            pg_opts,
             "start",
         ]
     )
     for _ in range(30):
         probe = subprocess.run(
-            ["pg_isready", "-h", PGHOST, "-p", str(pgport)],
+            [_bin("pg_isready"), "-h", PGHOST, "-p", str(pgport)],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -98,7 +108,7 @@ def start_cluster() -> None:
 
 def stop_cluster() -> None:
     if _pg_running():
-        _run(["pg_ctl", "-D", str(PGDATA), "-m", "fast", "stop"])
+        _run([_bin("pg_ctl"), "-D", str(PGDATA), "-m", "fast", "stop"])
     else:
         print("PostgreSQL is not running")
 
@@ -107,7 +117,7 @@ def status_cluster() -> None:
     if not (PGDATA / "PG_VERSION").exists():
         print(f"PostgreSQL cluster not initialized at {PGDATA}")
         raise SystemExit(3)
-    res = subprocess.run(["pg_ctl", "-D", str(PGDATA), "status"])
+    res = subprocess.run([_bin("pg_ctl"), "-D", str(PGDATA), "status"])
     raise SystemExit(res.returncode)
 
 
@@ -120,7 +130,7 @@ def init_cluster() -> None:
         print(f"Initializing PostgreSQL cluster at {PGDATA}...")
         _run(
             [
-                "initdb",
+                _bin("initdb"),
                 "-D",
                 str(PGDATA),
                 "--username=postgres",
@@ -133,13 +143,15 @@ def init_cluster() -> None:
         with conf_path.open("a", encoding="utf-8") as fh:
             fh.write(f"listen_addresses = '{PGHOST}'\n")
             fh.write(f"port = {pgport}\n")
-            fh.write(f"unix_socket_directories = '{pgrun}'\n")
+            if not IS_WINDOWS:
+                fh.write(f"unix_socket_directories = '{pgrun}'\n")
 
     started_temp = False
     if not _pg_running():
         start_cluster()
         started_temp = True
 
+    connect_host = PGHOST if IS_WINDOWS else str(pgrun)
     print(f"Ensuring role '{db_user}' and database '{db_name}' exist...")
     role_sql = f"""
 DO $$
@@ -154,9 +166,9 @@ $$;
 """
     _run(
         [
-            "psql",
+            _bin("psql"),
             "-h",
-            str(pgrun),
+            connect_host,
             "-p",
             str(pgport),
             "-U",
@@ -171,9 +183,9 @@ $$;
 
     check = subprocess.run(
         [
-            "psql",
+            _bin("psql"),
             "-h",
-            str(pgrun),
+            connect_host,
             "-p",
             str(pgport),
             "-U",
@@ -190,9 +202,9 @@ $$;
     if check.stdout.strip() != "1":
         _run(
             [
-                "createdb",
+                _bin("createdb"),
                 "-h",
-                str(pgrun),
+                connect_host,
                 "-p",
                 str(pgport),
                 "-U",

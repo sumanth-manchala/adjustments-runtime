@@ -8,9 +8,10 @@
 //                              [--fps 16] [--slow 2] [--keep-frames]
 
 import { mkdirSync, rmSync, existsSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -19,14 +20,14 @@ const opt = (name, fallback) => {
 };
 const has = (name) => args.includes(`--${name}`);
 
-const repoRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const url = opt("url", "http://localhost:5173/?demo=stageshow&capture=1");
 const gifOut = resolve(repoRoot, opt("gif", "docs/images/curve-studio-demo.gif"));
 const mp4Out = resolve(repoRoot, opt("mp4", "docs/images/curve-studio-demo.mp4"));
 const fps = Number(opt("fps", "16"));
 const slow = Number(opt("slow", "2"));
 const keepFrames = has("keep-frames");
-const framesDir = "/tmp/cs-demo-frames";
+const framesDir = join(tmpdir(), "cs-demo-frames");
 const palettePath = join(framesDir, "palette.png");
 
 async function loadPlaywright() {
@@ -72,7 +73,7 @@ async function launchBrowser() {
     } catch {
       throw new Error(
         "No Chromium/Chrome binary found. Run:\n" +
-          "  pixi run npx --prefix apps/adjustments-ui playwright-core install chromium\n" +
+          "  pixi run pnpm --dir apps/adjustments-ui exec playwright-core install chromium\n" +
           "or set CHROME_PATH to an existing browser binary."
       );
     }

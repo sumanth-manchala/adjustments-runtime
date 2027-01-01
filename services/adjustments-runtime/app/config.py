@@ -65,7 +65,7 @@ class Settings(BaseSettings):
         if self.database_url:
             return self.database_url
         if self.storage_mode == "local":
-            return f"sqlite:///{self.local_dir_path / 'platform.db'}"
+            return f"sqlite:///{(self.local_dir_path / 'platform.db').as_posix()}"
         return self._default_pg_url
 
     @property
@@ -73,13 +73,13 @@ class Settings(BaseSettings):
         if self.iceberg_catalog_uri:
             return self.iceberg_catalog_uri
         if self.storage_mode == "local":
-            return f"sqlite:///{self.local_dir_path / 'iceberg_catalog.db'}"
+            return f"sqlite:///{(self.local_dir_path / 'iceberg_catalog.db').as_posix()}"
         return self._default_pg_url
 
     @property
     def resolved_iceberg_warehouse(self) -> str:
         if self.storage_mode in ("local", "postgres_local"):
-            return f"file://{self.local_dir_path / 'warehouse'}"
+            return (self.local_dir_path / "warehouse").as_uri()
         return self.iceberg_warehouse
 
 

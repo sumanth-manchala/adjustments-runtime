@@ -116,7 +116,10 @@ Only `git` and [Pixi](https://pixi.sh/) are needed—Python, PostgreSQL, Node.js
 
 ```bash
 # 0. Install Pixi (skip if already installed)
+# macOS / Linux:
 curl -fsSL https://pixi.sh/install.sh | sh
+# Windows (PowerShell):
+# powershell -ExecutionPolicy ByPass -c "irm -useb https://pixi.sh/install.ps1 | iex"
 
 # 1. Clone and set up
 git clone https://github.com/sumanth-manchala/adjustments-runtime.git
@@ -126,7 +129,7 @@ pixi run setup   # installs UI deps, initializes local PostgreSQL (port 54320), 
 pixi run dev     # starts PostgreSQL + FastAPI (:8000) + Curve Studio UI (:5173)
 ```
 
-> **Zero OS Dependencies (Cloud Agents & Clean Containers):** No `apt-get`, Homebrew, `gcc`, `libpq-dev`, `bash`, or Docker is required. Every helper script (`scripts/dev.py`, `scripts/pg_local.py`) uses only Python stdlib + Pixi binaries, verified on clean `ubuntu-latest` runners via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+> **Zero OS Dependencies (macOS, Linux & Windows 64-bit):** Supports `osx-arm64`, `osx-64`, `linux-64`, `linux-aarch64`, and `win-64`. No `apt-get`, Homebrew, `gcc`, `libpq-dev`, `bash`, or Docker is required. Every helper script (`scripts/dev.py`, `scripts/pg_local.py`) uses only Python stdlib + Pixi binaries, verified on clean `ubuntu-latest` and `windows-latest` runners via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 >
 > - **Running as `root` in a container?** PostgreSQL refuses to run as UID 0, so `pixi run setup` and `pixi run dev` automatically fall back to `--mode local` (zero-daemon SQLite + local disk Iceberg).
 > - **Optional extras only when used:** Chromium is only needed if you re-film the demo (`pixi run pnpm --dir apps/adjustments-ui exec playwright-core install chromium`, or set `CHROME_PATH`).
