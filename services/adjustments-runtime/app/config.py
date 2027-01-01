@@ -99,6 +99,9 @@ class Settings:
     ocp_model_port: int = 9001
     ocp_kubeconfig: str | None = None
     ocp_sidecar_url_override: str | None = None
+    ocp_use_api_proxy: bool = False
+    ocp_sidecar_iceberg_catalog_uri: str | None = None
+    ocp_sidecar_s3_endpoint: str | None = None
 
     cors_origins: list[str] = field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
@@ -156,6 +159,9 @@ class Settings:
             ocp_model_port=_env_int("OCP_MODEL_PORT", 9001),
             ocp_kubeconfig=os.environ.get("OCP_KUBECONFIG") or None,
             ocp_sidecar_url_override=os.environ.get("OCP_SIDECAR_URL_OVERRIDE") or None,
+            ocp_use_api_proxy=_env_bool("OCP_USE_API_PROXY", False),
+            ocp_sidecar_iceberg_catalog_uri=os.environ.get("OCP_SIDECAR_ICEBERG_CATALOG_URI") or None,
+            ocp_sidecar_s3_endpoint=os.environ.get("OCP_SIDECAR_S3_ENDPOINT") or None,
             cors_origins=_env_cors_origins(),
             django_secret_key=os.environ.get(
                 "DJANGO_SECRET_KEY", "dev-only-insecure-ccar-adjustments-secret-key"

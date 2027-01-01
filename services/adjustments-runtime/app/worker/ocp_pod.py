@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import ssl
 import time
 from typing import Any
 
@@ -90,7 +91,36 @@ class OcpPodWorkerBackend:
     ) -> None:
         self.settings = settings
         self._core_v1 = core_v1
-        self._http = http_client or httpx.Client(timeout=float(settings.ocp_worker_timeout_seconds))
+        self._http_override = http_client
+        self._http_cached: httpx.Client | None = None
+
+    @property
+    def _http(self) -> httpx.Client:
+        if self._http_override is not None:
+            return self._http_override
+        if self._http_cached is not None:
+            return self._http_cached
+
+        timeout = float(self.settings.ocp_worker_timeout_seconds)
+        if self.settings.ocp_use_api_proxy:
+            k8s_cfg = self.core_v1.api_client.configuration
+            verify: bool | ssl.SSLContext = bool(getattr(k8s_cfg, "verify_ssl", True))
+            ca_cert = getattr(k8s_cfg, "ssl_ca_cert", None)
+            cert_file = getattr(k8s_cfg, "cert_file", None)
+            key_file = getattr(k8s_cfg, "key_file", None)
+            if verify and (ca_cert or cert_file):
+                ctx = ssl.create_default_context(cafile=ca_cert) if ca_cert else ssl.create_default_context()
+                if cert_file:
+                    ctx.load_cert_chain(certfile=cert_file, keyfile=key_file)
+                verify = ctx
+            headers: dict[str, str] = {}
+            auth_val = k8s_cfg.get_api_key_with_prefix("authorization")
+            if auth_val:
+                headers["Authorization"] = str(auth_val)
+            self._http_cached = httpx.Client(timeout=timeout, verify=verify, headers=headers)
+        else:
+            self._http_cached = httpx.Client(timeout=timeout)
+        return self._http_cached
 
     @property
     def core_v1(self) -> Any:
@@ -133,6 +163,9 @@ class OcpPodWorkerBackend:
         name = worker_resource_name(model_id, snapshot_id)
         ns = self.settings.ocp_namespace
         port = self.settings.ocp_sidecar_port
+        if self.settings.ocp_use_api_proxy:
+            k8s_host = str(self.core_v1.api_client.configuration.host).rstrip("/")
+            return f"{k8s_host}/api/v1/namespaces/{ns}/services/http:{name}:{port}/proxy"
         return f"http://{name}.{ns}.svc.cluster.local:{port}"
 
     def build_worker_pod(
@@ -161,11 +194,17 @@ class OcpPodWorkerBackend:
             WORKER_LABEL_SNAPSHOT: str(snapshot_id),
         }
 
+        sidecar_catalog_uri = (
+            self.settings.ocp_sidecar_iceberg_catalog_uri
+            or self.settings.resolved_iceberg_catalog_uri
+        )
+        sidecar_s3_endpoint = self.settings.ocp_sidecar_s3_endpoint or self.settings.s3_endpoint
+
         # Iceberg/S3 credentials are injected ONLY into Container 1 (Platform Sidecar),
         # never into Container 2 (Team Model Image).
         sidecar_env = [
             k8s_client.V1EnvVar(name="STORAGE_MODE", value=self.settings.storage_mode),
-            k8s_client.V1EnvVar(name="ICEBERG_CATALOG_URI", value=self.settings.resolved_iceberg_catalog_uri),
+            k8s_client.V1EnvVar(name="ICEBERG_CATALOG_URI", value=sidecar_catalog_uri),
             k8s_client.V1EnvVar(name="ICEBERG_WAREHOUSE", value=self.settings.resolved_iceberg_warehouse),
             k8s_client.V1EnvVar(name="ICEBERG_TABLE", value=iceberg_table),
             k8s_client.V1EnvVar(name="ICEBERG_SNAPSHOT_ID", value=str(snapshot_id)),
@@ -173,7 +212,7 @@ class OcpPodWorkerBackend:
             k8s_client.V1EnvVar(name="SIDECAR_PORT", value=str(sidecar_port)),
             k8s_client.V1EnvVar(name="MODEL_CONTAINER_URL", value=f"http://127.0.0.1:{model_port}"),
             k8s_client.V1EnvVar(name="WORKER_LRU_MAXSIZE", value=str(self.settings.worker_lru_maxsize)),
-            k8s_client.V1EnvVar(name="S3_ENDPOINT", value=self.settings.s3_endpoint),
+            k8s_client.V1EnvVar(name="S3_ENDPOINT", value=sidecar_s3_endpoint),
             k8s_client.V1EnvVar(name="S3_ACCESS_KEY", value=self.settings.s3_access_key),
             k8s_client.V1EnvVar(name="S3_SECRET_KEY", value=self.settings.s3_secret_key),
             k8s_client.V1EnvVar(name="S3_REGION", value=self.settings.s3_region),
@@ -186,7 +225,9 @@ class OcpPodWorkerBackend:
 
         model_env = [
             k8s_client.V1EnvVar(name="MODEL_ENTRYPOINT", value=python_entrypoint),
-            k8s_client.V1EnvVar(name="MODEL_HOST", value="127.0.0.1"),
+            # Bind 0.0.0.0 so kubelet's httpGet readinessProbe (sent to the Pod IP)
+            # succeeds; only port 9000 (platform-sidecar) is exposed by the ClusterIP Service.
+            k8s_client.V1EnvVar(name="MODEL_HOST", value="0.0.0.0"),
             k8s_client.V1EnvVar(name="MODEL_PORT", value=str(model_port)),
             k8s_client.V1EnvVar(name="TMPDIR", value="/tmp"),
         ]

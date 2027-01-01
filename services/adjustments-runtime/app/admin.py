@@ -40,6 +40,7 @@ class RegisteredModelAdmin(admin.ModelAdmin):
         "default_persona",
         "primary_metric",
         "iceberg_table",
+        "ocp_image",
         "cpu_limit",
         "memory_limit",
         "is_active",

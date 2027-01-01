@@ -1,0 +1,29 @@
+# Team Model Worker container image (Container 2 in each OCP Worker Pod).
+# Contains ONLY adjust-sdk + model code + standard scientific Python libs —
+# ZERO Django, ZERO DuckDB, ZERO Iceberg, ZERO DB/S3 drivers or credentials.
+# Compliant with OpenShift `restricted-v2` SCC (non-root UID 10001, writable /tmp).
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONUTF8=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app:/app/packages/adjust-sdk
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "pyarrow>=18" \
+    "pandas>=2.2" \
+    "numpy>=1.26" \
+    "pydantic>=2.9"
+
+COPY packages/adjust-sdk /app/packages/adjust-sdk
+COPY examples /app/examples
+
+RUN useradd --uid 10001 --create-home --shell /bin/sh modeluser \
+    && chown -R 10001:0 /app \
+    && chmod -R g=u /app
+
+USER 10001
+EXPOSE 9001
+CMD ["python", "-m", "adjust_sdk.serve"]

@@ -12,8 +12,9 @@ from django.db import connection
 from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import status as http_status
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, renderer_classes
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -53,6 +54,40 @@ class ConflictError(APIException):
 class BadRequestError(APIException):
     status_code = http_status.HTTP_400_BAD_REQUEST
     default_code = "bad_request"
+
+
+class ArrowIPCRenderer(BaseRenderer):
+    media_type = "application/vnd.apache.arrow.stream"
+    format = "arrow"
+    charset = None
+    render_style = "binary"
+
+    def render(
+        self,
+        data: Any,
+        accepted_media_type: str | None = None,
+        renderer_context: Any = None,
+    ) -> bytes:
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+        return json.dumps(data).encode("utf-8")
+
+
+class ZipArchiveRenderer(BaseRenderer):
+    media_type = "application/zip"
+    format = "zip"
+    charset = None
+    render_style = "binary"
+
+    def render(
+        self,
+        data: Any,
+        accepted_media_type: str | None = None,
+        renderer_context: Any = None,
+    ) -> bytes:
+        if isinstance(data, (bytes, bytearray)):
+            return bytes(data)
+        return json.dumps(data).encode("utf-8")
 
 
 def _arrow_ipc_response(table: pa.Table) -> HttpResponse:
@@ -330,6 +365,7 @@ def evaluate_session(request: Request, session_id: str) -> Response:
 
 
 @api_view(["POST"])
+@renderer_classes([ArrowIPCRenderer, JSONRenderer])
 def query_session_arrow(request: Request, session_id: str) -> HttpResponse:
     rec = _get_session_or_404(session_id)
     req_ser = QueryRequestSerializer(data=request.data)
@@ -592,6 +628,7 @@ def list_model_commits(request: Request, model_id: str) -> Response:
 
 
 @api_view(["POST"])
+@renderer_classes([ZipArchiveRenderer, JSONRenderer])
 def export_audit_pack(request: Request, session_id: str) -> HttpResponse:
     rec = _get_session_or_404(session_id)
     req_ser = ExportPackRequestSerializer(data=request.data)

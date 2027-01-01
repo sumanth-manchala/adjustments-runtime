@@ -1,0 +1,37 @@
+# Platform Sidecar container image (Container 1 in each OCP Worker Pod).
+# Holds Iceberg/S3 credentials, loads cohort snapshots into Arrow RAM, and runs
+# DuckDB pivoting + LRU caching + SR 11-7 attribution on :9000.
+# Compliant with OpenShift `restricted-v2` SCC (non-root UID 10001, writable /tmp).
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONUTF8=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app:/app/packages/adjust-sdk:/app/services/adjustments-runtime
+
+WORKDIR /app
+
+RUN pip install --no-cache-dir \
+    "pyarrow>=18" \
+    "duckdb>=1.1" \
+    "pyiceberg[s3fs,sql-postgres]>=0.8" \
+    "sqlalchemy>=2.0" \
+    "psycopg2-binary>=2.9" \
+    "pydantic>=2.9" \
+    "pandas>=2.2" \
+    "numpy>=1.26" \
+    "httpx>=0.27"
+
+COPY packages/adjust-sdk /app/packages/adjust-sdk
+COPY services/adjustments-runtime/app/config.py /app/services/adjustments-runtime/app/config.py
+COPY services/adjustments-runtime/app/iceberg /app/services/adjustments-runtime/app/iceberg
+COPY services/adjustments-runtime/app/worker /app/services/adjustments-runtime/app/worker
+RUN touch /app/services/adjustments-runtime/app/__init__.py
+
+RUN useradd --uid 10001 --create-home --shell /bin/sh worker \
+    && chown -R 10001:0 /app \
+    && chmod -R g=u /app
+
+USER 10001
+EXPOSE 9000
+CMD ["python", "-m", "app.worker.sidecar_server"]

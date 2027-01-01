@@ -1,0 +1,123 @@
+# Self-contained local kind infrastructure (PostgreSQL 16 + MinIO S3) inside the
+# `ccar-adjustments` restricted namespace for end-to-end `WORKER_BACKEND=ocp` testing.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ccar-postgres
+  namespace: ccar-adjustments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ccar-postgres
+  template:
+    metadata:
+      labels:
+        app: ccar-postgres
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:16-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: ccar
+            - name: POSTGRES_PASSWORD
+              value: ccar_pass
+            - name: POSTGRES_DB
+              value: ccar_platform
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: pg-data
+              mountPath: /var/lib/postgresql/data
+            - name: pg-run
+              mountPath: /var/run/postgresql
+      volumes:
+        - name: pg-data
+          emptyDir: {}
+        - name: pg-run
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ccar-postgres
+  namespace: ccar-adjustments
+spec:
+  selector:
+    app: ccar-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ccar-s3
+  namespace: ccar-adjustments
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ccar-s3
+  template:
+    metadata:
+      labels:
+        app: ccar-s3
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: rustfs
+          image: docker.io/rustfs/rustfs:latest
+          args: ["/data"]
+          ports:
+            - containerPort: 9000
+          env:
+            - name: RUSTFS_ACCESS_KEY
+              value: rustfsadmin
+            - name: RUSTFS_SECRET_KEY
+              value: rustfsadmin
+            - name: RUSTFS_ADDRESS
+              value: ":9000"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: s3-data
+              mountPath: /data
+      volumes:
+        - name: s3-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ccar-s3
+  namespace: ccar-adjustments
+spec:
+  selector:
+    app: ccar-s3
+  ports:
+    - name: s3-api
+      port: 9000
+      targetPort: 9000
