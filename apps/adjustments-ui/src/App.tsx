@@ -1172,31 +1172,20 @@ export default function App() {
             </button>
           </div>
           <form onSubmit={handlePublishCommit} className="modal-body">
-            <div className="field-grid-2">
-              <div className="field-row">
-                <label htmlFor="pkg-name-input">Package name</label>
-                <input
-                  id="pkg-name-input"
-                  className="input"
-                  required
-                  placeholder={
-                    activePersona === "finance"
-                      ? "e.g., Q4 PPNR ALCO Overlays"
-                      : "e.g., CCAR 2026 Q4 Overlays"
-                  }
-                  value={pkgName}
-                  onChange={(e) => setPkgName(e.target.value)}
-                />
-              </div>
-              <div className="field-row">
-                <label htmlFor="pkg-user-input">Reviewer / modeler</label>
-                <input
-                  id="pkg-user-input"
-                  className="input"
-                  value={pkgUser}
-                  onChange={(e) => setPkgUser(e.target.value)}
-                />
-              </div>
+            <div className="field-row">
+              <label htmlFor="pkg-name-input">Package name</label>
+              <input
+                id="pkg-name-input"
+                className="input"
+                required
+                placeholder={
+                  activePersona === "finance"
+                    ? "e.g., Q4 PPNR ALCO Overlays"
+                    : "e.g., CCAR 2026 Q4 Overlays"
+                }
+                value={pkgName}
+                onChange={(e) => setPkgName(e.target.value)}
+              />
             </div>
 
             {activePersona === "finance" ? (

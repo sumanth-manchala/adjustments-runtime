@@ -108,7 +108,6 @@ export function AdjustmentWorkbench({
   const [newSnapshotId, setNewSnapshotId] = useState("");
   const [newPersona, setNewPersona] = useState<PersonaType>("risk");
   const [newTitle, setNewTitle] = useState("");
-  const [newOwner, setNewOwner] = useState("modeler");
 
   const modelMap = useMemo(() => {
     const m = new Map<string, ModelInfo>();
@@ -161,7 +160,7 @@ export function AdjustmentWorkbench({
       snapshotId: newSnapshotId,
       persona: newPersona,
       title,
-      owner: newOwner.trim() || "modeler",
+      owner: "modeler",
       notes: "",
       governanceMetadata: {},
       sourceKind: "new",
@@ -687,27 +686,16 @@ export function AdjustmentWorkbench({
               </span>
             </div>
 
-            <div className="field-grid-2">
-              <div className="field-row">
-                <label htmlFor="new-session-name">4. Adjustment session name</label>
-                <input
-                  id="new-session-name"
-                  className="input"
-                  required
-                  placeholder="e.g., CCAR 2026 Q4 Card PD Overlays"
-                  value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                />
-              </div>
-              <div className="field-row">
-                <label htmlFor="new-session-owner">Modeler / owner</label>
-                <input
-                  id="new-session-owner"
-                  className="input"
-                  value={newOwner}
-                  onChange={(e) => setNewOwner(e.target.value)}
-                />
-              </div>
+            <div className="field-row">
+              <label htmlFor="new-session-name">4. Adjustment session name</label>
+              <input
+                id="new-session-name"
+                className="input"
+                required
+                placeholder="e.g., CCAR 2026 Q4 Card PD Overlays"
+                value={newTitle}
+                onChange={(e) => setNewTitle(e.target.value)}
+              />
             </div>
 
             <div className="modal-footer">
