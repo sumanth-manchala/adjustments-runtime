@@ -1,2 +1,6 @@
 allowBuilds:
   esbuild: true
+# Disable pnpm 12's default 24h minimumReleaseAge gate so corporate Artifactory
+# npm proxies (which rewrite/omit packument publish timestamps) install cleanly.
+minimumReleaseAge: 0
+
