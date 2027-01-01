@@ -100,6 +100,8 @@ def test_ocp_pod_spec_restricted_scc_and_credential_isolation(tmp_path: Path) ->
         iceberg_table="ccar.retail_credit_base",
         python_entrypoint="examples.retail_credit_model:RetailCreditModel",
         model_image="registry.corp.bank/ccar/retail-credit-9q:2026.Q4",
+        cpu_limit="4",
+        memory_limit="8Gi",
     )
 
     assert pod.metadata is not None
@@ -131,6 +133,8 @@ def test_ocp_pod_spec_restricted_scc_and_credential_isolation(tmp_path: Path) ->
         assert c.security_context.capabilities.drop == ["ALL"]
         assert c.security_context.seccomp_profile.type == "RuntimeDefault"
         assert any(vm.mount_path == "/tmp" for vm in c.volume_mounts)
+        assert c.resources is not None
+        assert c.resources.limits == {"cpu": "4", "memory": "8Gi"}
 
     # Credential isolation: S3 / Iceberg env vars ONLY on platform-sidecar, never on model-worker
     sidecar_env_names = {e.name for e in (sidecar.env or [])}

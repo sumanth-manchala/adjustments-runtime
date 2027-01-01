@@ -31,6 +31,8 @@ class RegisteredModel(models.Model):
         default_persona: str
         python_entrypoint: str
         ocp_image: str
+        cpu_limit: str
+        memory_limit: str
         is_active: bool
         created_at: datetime
         updated_at: datetime
@@ -55,6 +57,18 @@ class RegisteredModel(models.Model):
             blank=True,
             default="",
             help_text="Optional Phase 2 OCP container image digest/tag for this model.",
+        )
+        cpu_limit = models.CharField(
+            max_length=32,
+            blank=True,
+            default="2",
+            help_text="Per-model OCP worker CPU limit (e.g. '2', '4000m'). Blank falls back to OCP_WORKER_CPU_LIMIT.",
+        )
+        memory_limit = models.CharField(
+            max_length=32,
+            blank=True,
+            default="4Gi",
+            help_text="Per-model OCP worker memory limit (e.g. '4Gi', '8Gi'). Blank falls back to OCP_WORKER_MEMORY_LIMIT.",
         )
         is_active = models.BooleanField(default=True, db_index=True)
         created_at = models.DateTimeField(default=timezone.now)

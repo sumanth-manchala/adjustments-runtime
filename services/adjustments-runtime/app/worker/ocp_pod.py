@@ -110,6 +110,8 @@ class OcpPodWorkerBackend:
                 "iceberg_table": str(rec.iceberg_table),
                 "python_entrypoint": str(rec.python_entrypoint),
                 "ocp_image": str(rec.ocp_image) or self.settings.ocp_sidecar_image,
+                "cpu_limit": str(rec.cpu_limit).strip() or self.settings.ocp_worker_cpu_limit,
+                "memory_limit": str(rec.memory_limit).strip() or self.settings.ocp_worker_memory_limit,
             }
 
         for ep, default_img in BUILTIN_ENTRYPOINTS:
@@ -120,6 +122,8 @@ class OcpPodWorkerBackend:
                     "iceberg_table": m.iceberg_table,
                     "python_entrypoint": ep,
                     "ocp_image": default_img,
+                    "cpu_limit": self.settings.ocp_worker_cpu_limit,
+                    "memory_limit": self.settings.ocp_worker_memory_limit,
                 }
         raise ValueError(f"Unknown or inactive model_id '{model_id}'")
 
@@ -139,12 +143,16 @@ class OcpPodWorkerBackend:
         iceberg_table: str,
         python_entrypoint: str,
         model_image: str,
+        cpu_limit: str | None = None,
+        memory_limit: str | None = None,
     ) -> k8s_client.V1Pod:
         """Construct an OpenShift `restricted-v2` compliant 2-container Worker Pod spec."""
         name = worker_resource_name(model_id, snapshot_id)
         ns = self.settings.ocp_namespace
         sidecar_port = self.settings.ocp_sidecar_port
         model_port = self.settings.ocp_model_port
+        resolved_cpu = (cpu_limit or "").strip() or self.settings.ocp_worker_cpu_limit
+        resolved_mem = (memory_limit or "").strip() or self.settings.ocp_worker_memory_limit
 
         labels = {
             "app": WORKER_LABEL_APP,
@@ -198,8 +206,8 @@ class OcpPodWorkerBackend:
             resources=k8s_client.V1ResourceRequirements(
                 requests={"cpu": "250m", "memory": "512Mi"},
                 limits={
-                    "cpu": self.settings.ocp_worker_cpu_limit,
-                    "memory": self.settings.ocp_worker_memory_limit,
+                    "cpu": resolved_cpu,
+                    "memory": resolved_mem,
                 },
             ),
             readiness_probe=k8s_client.V1Probe(
@@ -221,8 +229,8 @@ class OcpPodWorkerBackend:
             resources=k8s_client.V1ResourceRequirements(
                 requests={"cpu": "250m", "memory": "512Mi"},
                 limits={
-                    "cpu": self.settings.ocp_worker_cpu_limit,
-                    "memory": self.settings.ocp_worker_memory_limit,
+                    "cpu": resolved_cpu,
+                    "memory": resolved_mem,
                 },
             ),
             readiness_probe=k8s_client.V1Probe(
@@ -311,6 +319,8 @@ class OcpPodWorkerBackend:
                 iceberg_table=meta["iceberg_table"],
                 python_entrypoint=meta["python_entrypoint"],
                 model_image=meta["ocp_image"],
+                cpu_limit=meta["cpu_limit"],
+                memory_limit=meta["memory_limit"],
             )
             try:
                 self.core_v1.create_namespaced_pod(namespace=ns, body=pod)

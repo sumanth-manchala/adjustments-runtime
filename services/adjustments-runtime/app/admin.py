@@ -40,6 +40,8 @@ class RegisteredModelAdmin(admin.ModelAdmin):
         "default_persona",
         "primary_metric",
         "iceberg_table",
+        "cpu_limit",
+        "memory_limit",
         "is_active",
         "updated_at",
     )
@@ -75,6 +77,8 @@ class RegisteredModelAdmin(admin.ModelAdmin):
                 "fields": (
                     "python_entrypoint",
                     "ocp_image",
+                    "cpu_limit",
+                    "memory_limit",
                 )
             },
         ),
