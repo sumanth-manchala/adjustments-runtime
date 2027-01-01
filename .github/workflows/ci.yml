@@ -21,6 +21,7 @@ jobs:
         uses: prefix-dev/setup-pixi@v0.9.4
         with:
           cache: true
+          post-cleanup: false
 
       - name: Run 1-command setup (UI deps + local Postgres + Iceberg seed)
         run: pixi run setup

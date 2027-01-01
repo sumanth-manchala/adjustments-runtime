@@ -108,7 +108,7 @@ def start_cluster() -> None:
 
 def stop_cluster() -> None:
     if _pg_running():
-        _run([_bin("pg_ctl"), "-D", str(PGDATA), "-m", "fast", "stop"])
+        _run([_bin("pg_ctl"), "-D", str(PGDATA), "-m", "fast", "-w", "stop"])
     else:
         print("PostgreSQL is not running")
 
