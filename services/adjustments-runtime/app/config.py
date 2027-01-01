@@ -81,6 +81,25 @@ class Settings:
     local_data_dir: str = str(DEFAULT_LOCAL_DIR)
     simulated_startup_delay_ms: int = 0
     worker_lru_maxsize: int = 32
+
+    # Compute / Worker backend toggle:
+    #   in_process -> Phase 1 in-memory worker pool (default for laptop dev / tests)
+    #   ocp        -> Phase 2 OpenShift / Kubernetes 2-container Pod-per-(model_id, snapshot_id)
+    worker_backend: Literal["in_process", "ocp"] = "in_process"
+    ocp_namespace: str = "ccar-adjustments"
+    ocp_sidecar_image: str = "registry.corp.bank/ccar/adjustments-sidecar:latest"
+    ocp_image_pull_policy: str = "IfNotPresent"
+    ocp_image_pull_secret: str | None = None
+    ocp_worker_service_account: str | None = None
+    ocp_worker_idle_ttl_seconds: int = 1800
+    ocp_worker_timeout_seconds: int = 60
+    ocp_worker_cpu_limit: str = "2"
+    ocp_worker_memory_limit: str = "4Gi"
+    ocp_sidecar_port: int = 9000
+    ocp_model_port: int = 9001
+    ocp_kubeconfig: str | None = None
+    ocp_sidecar_url_override: str | None = None
+
     cors_origins: list[str] = field(
         default_factory=lambda: ["http://localhost:5173", "http://127.0.0.1:5173"]
     )
@@ -98,6 +117,9 @@ class Settings:
             mode = "postgres_rustfs"
         else:
             mode = "postgres_local"
+
+        raw_worker = os.environ.get("WORKER_BACKEND", "in_process").strip().lower()
+        worker_backend: Literal["in_process", "ocp"] = "ocp" if raw_worker == "ocp" else "in_process"
 
         return cls(
             storage_mode=mode,
@@ -118,6 +140,22 @@ class Settings:
             local_data_dir=os.environ.get("LOCAL_DATA_DIR", str(DEFAULT_LOCAL_DIR)),
             simulated_startup_delay_ms=_env_int("SIMULATED_STARTUP_DELAY_MS", 0),
             worker_lru_maxsize=_env_int("WORKER_LRU_MAXSIZE", 32),
+            worker_backend=worker_backend,
+            ocp_namespace=os.environ.get("OCP_NAMESPACE", "ccar-adjustments"),
+            ocp_sidecar_image=os.environ.get(
+                "OCP_SIDECAR_IMAGE", "registry.corp.bank/ccar/adjustments-sidecar:latest"
+            ),
+            ocp_image_pull_policy=os.environ.get("OCP_IMAGE_PULL_POLICY", "IfNotPresent"),
+            ocp_image_pull_secret=os.environ.get("OCP_IMAGE_PULL_SECRET") or None,
+            ocp_worker_service_account=os.environ.get("OCP_WORKER_SERVICE_ACCOUNT") or None,
+            ocp_worker_idle_ttl_seconds=_env_int("OCP_WORKER_IDLE_TTL_SECONDS", 1800),
+            ocp_worker_timeout_seconds=_env_int("OCP_WORKER_TIMEOUT_SECONDS", 60),
+            ocp_worker_cpu_limit=os.environ.get("OCP_WORKER_CPU_LIMIT", "2"),
+            ocp_worker_memory_limit=os.environ.get("OCP_WORKER_MEMORY_LIMIT", "4Gi"),
+            ocp_sidecar_port=_env_int("OCP_SIDECAR_PORT", 9000),
+            ocp_model_port=_env_int("OCP_MODEL_PORT", 9001),
+            ocp_kubeconfig=os.environ.get("OCP_KUBECONFIG") or None,
+            ocp_sidecar_url_override=os.environ.get("OCP_SIDECAR_URL_OVERRIDE") or None,
             cors_origins=_env_cors_origins(),
             django_secret_key=os.environ.get(
                 "DJANGO_SECRET_KEY", "dev-only-insecure-ccar-adjustments-secret-key"

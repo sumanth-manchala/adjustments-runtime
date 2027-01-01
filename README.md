@@ -199,7 +199,25 @@ pixi run python -c "import pyarrow, duckdb, pyiceberg; print('OK')"
 pixi shell
 ```
 
-You can also persist custom defaults (`STORAGE_MODE`, `PGPORT`, `DATABASE_URL`, `ICEBERG_CATALOG_URI`, `S3_*`, `SIMULATED_STARTUP_DELAY_MS`) in a local `.env` file copied from [`.env.example`](.env.example). Explicit CLI flags and environment variables override `.env`.
+You can also persist custom defaults (`STORAGE_MODE`, `WORKER_BACKEND`, `PGPORT`, `DATABASE_URL`, `ICEBERG_CATALOG_URI`, `S3_*`, `OCP_*`, `SIMULATED_STARTUP_DELAY_MS`) in a local `.env` file copied from [`.env.example`](.env.example). Explicit CLI flags and environment variables override `.env`.
+
+### OpenShift / Kubernetes Worker Backend (`WORKER_BACKEND=ocp`)
+
+By default the runtime uses `WORKER_BACKEND=in_process` (Phase 1 warm in-memory pool). To run Phase 2 isolated 2-container Pods per `(model_id, snapshot_id)` on OpenShift or a local `kind` cluster:
+
+- **Toggle:** set `WORKER_BACKEND=ocp` along with `OCP_NAMESPACE` (default `ccar-adjustments`), `OCP_SIDECAR_IMAGE`, and optional `OCP_IMAGE_PULL_SECRET` / `OCP_WORKER_SERVICE_ACCOUNT` / `OCP_WORKER_IDLE_TTL_SECONDS`.
+- **Pod topology:**
+  - `platform-sidecar` (`python -m app.worker.sidecar_server` on `:9000`): loads the Iceberg snapshot into Arrow RAM in parallel with the model container, runs DuckDB pivots + LRU cache + attribution, and holds Iceberg/S3 credentials exclusively.
+  - `model-worker` (`python -m adjust_sdk.serve` on `:9001`): runs the team's registered `ocp_image` from Django Admin (`RegisteredModel`) with zero Django, DB, or Iceberg dependencies.
+- **OpenShift `restricted-v2` SCC & RBAC:** apply [`deploy/ocp/worker-rbac.yaml`](deploy/ocp/worker-rbac.yaml) (creates the `ccar-adjustments` namespace with `pod-security.kubernetes.io/enforce=restricted` plus least-privilege `ServiceAccount`/`Role`/`RoleBinding` for `pods` and `services`).
+- **Idle Pod Reaper (OCP `CronJob`):** `pixi run python services/adjustments-runtime/manage.py reap_idle_workers --idle-ttl 1800`
+- **Local `kind` + `podman` testing (macOS / Linux):** `podman`, `kubernetes-kind`, and `kubernetes-client` are managed in `pixi.toml` under `[target.unix.dependencies]` (excluded on `win-64`; macOS requires `vfkit` via Homebrew for Apple Virtualization):
+  ```bash
+  pixi run podman machine init --cpus 2 --memory 4096 --rootful
+  pixi run podman machine start
+  KIND_EXPERIMENTAL_PROVIDER=podman pixi run kind create cluster --name ccar-ocp-local
+  pixi run kubectl --context kind-ccar-ocp-local apply -f deploy/ocp/worker-rbac.yaml
+  ```
 
 ---
 

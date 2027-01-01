@@ -25,10 +25,20 @@ pandas = ">=2.2"
 numpy = ">=1.26"
 s3fs = "*"
 httpx = ">=0.27"
+python-kubernetes = ">=30"
 pytest = ">=8.0"
 ty = ">=1.0"
 ffmpeg = ">=7"
 pip = "*"
+
+[target.unix.dependencies]
+# Local OCP/Kubernetes cluster tooling (macOS + Linux only; excluded on win-64)
+podman = ">=5"
+kubernetes-kind = ">=0.24"
+kubernetes-client = "*"
+
+[target.osx.dependencies]
+gvproxy = "*"
 
 [activation.env]
 PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/packages/adjust-sdk:$PIXI_PROJECT_ROOT/services/adjustments-runtime"

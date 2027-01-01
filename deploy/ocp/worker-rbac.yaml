@@ -1,0 +1,47 @@
+# OpenShift / Kubernetes namespace + least-privilege RBAC for CCAR Adjustment Worker Pods.
+#
+# Labels enforce Kubernetes `restricted` Pod Security Standard, which mirrors
+# OpenShift 4's `restricted-v2` SecurityContextConstraints (non-root, drop ALL
+# capabilities, no privilege escalation, seccompProfile: RuntimeDefault).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ccar-adjustments
+  labels:
+    app.kubernetes.io/part-of: ccar-adjustments-platform
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: adjustments-runtime
+  namespace: ccar-adjustments
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: adjustments-worker-manager
+  namespace: ccar-adjustments
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log", "services/proxy"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: adjustments-worker-manager-binding
+  namespace: ccar-adjustments
+subjects:
+  - kind: ServiceAccount
+    name: adjustments-runtime
+    namespace: ccar-adjustments
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: adjustments-worker-manager
