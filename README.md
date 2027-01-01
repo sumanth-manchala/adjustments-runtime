@@ -153,12 +153,12 @@ Every task forwards extra CLI flags straight to [`scripts/dev.py`](scripts/dev.p
 | **Re-seed fresh Iceberg snapshots** | `pixi run seed-reset` (add `--mode local` or `--pg-port 54330` if needed) |
 | **Run all checks in one command** | `pixi run check` *(add `--pg` to include PostgreSQL tests)* |
 
-### Corporate Artifactory & OSS Dual-Registry Setup (Zero Lockfile Edits)
+### Corporate Artifactory & OSS Dual-Registry Setup (Zero Repo Edits)
 
-Both lockfiles in this repo are designed to work **unchanged** across public OSS registries (`conda-forge`, `pypi.org`, `registry.npmjs.org`) and private **corporate Artifactory / Nexus** mirrors:
+This repo is designed to work **unchanged** across public OSS registries (`conda-forge`, `registry.npmjs.org`) and private **corporate Artifactory / Nexus** mirrors:
 
-- **`pixi.lock`** stays OSS; Pixi rewrites download URLs on the fly via machine-level `[mirrors]` while still verifying every SHA-256 hash.
-- **`apps/adjustments-ui/pnpm-lock.yaml`** (`pnpm` installed via Pixi) stores **zero registry hostnames**—only package names, versions, and SHA-512 integrity hashes.
+- **`pixi.toml` / `pixi.lock`** are 100% pure `conda-forge` (zero PyPI dependencies); Pixi rewrites download URLs on the fly via machine-level `[mirrors]` while still verifying every SHA-256 hash.
+- **`apps/adjustments-ui/pnpm-lock.yaml` is gitignored** — `pnpm` resolves fresh on first `pixi run setup` against whatever npm registry and cooldown policy is configured in `~/.npmrc`, with `minimumReleaseAge: 0` in `pnpm-workspace.yaml` so Artifactory's own cooldown is respected without duplicate client-side rejections.
 
 On corporate laptops, CI runners, or OCP build containers, configure **user/machine-level files** (never committed to Git):
 
@@ -168,9 +168,6 @@ On corporate laptops, CI runners, or OCP build containers, configure **user/mach
    "https://conda.anaconda.org/conda-forge" = [
      "https://artifactory.corp.bank/artifactory/conda-forge"
    ]
-
-   [pypi-config]
-   index-url = "https://artifactory.corp.bank/artifactory/api/pypi/pypi-virtual/simple"
    ```
    Authenticate with `pixi auth login https://artifactory.corp.bank --token "$ARTIFACTORY_TOKEN"` (or `~/.netrc`).
 
@@ -187,7 +184,7 @@ On corporate laptops, CI runners, or OCP build containers, configure **user/mach
    export NODE_EXTRA_CA_CERTS=/path/to/corp-root-ca.pem
    ```
 
-Then run the exact same `pixi run setup` and `pixi run dev` commands—no edits to `pixi.toml`, `pixi.lock`, `package.json`, or `pnpm-lock.yaml`.
+Then run the exact same `pixi run setup` and `pixi run dev` commands—no edits to `pixi.toml`, `pixi.lock`, or `package.json`.
 
 #### Running ad-hoc / custom commands inside Pixi
 You can run **any** custom command inside the isolated environment without global installs or manual activation:

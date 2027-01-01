@@ -21,7 +21,7 @@ __pycache__/
 # Node / Vite frontend build artifacts (pnpm-lock.yaml is generated locally per registry)
 **/node_modules/
 apps/adjustments-ui/dist/
-apps/adjustments-ui/pnpm-lock.yaml
+**/pnpm-lock.yaml
 shots/
 
 # OS & logs
