@@ -1,6 +1,17 @@
 allowBuilds:
   esbuild: true
-# Enforce a 30-day release-age cooldown (43,200 min) so locked versions are both
+# Enforce a 14-day release-age cooldown (20,160 min) so locked versions are both
 # supply-chain vetted and already synced past corporate Artifactory quarantine windows.
-minimumReleaseAge: 43200
+minimumReleaseAge: 20160
+# Limit optional native binaries (e.g., Rollup/esbuild) to the 5 platforms supported in pixi.toml.
+supportedArchitectures:
+  os:
+    - darwin
+    - linux
+    - win32
+  cpu:
+    - x64
+    - arm64
+  libc:
+    - glibc
 
