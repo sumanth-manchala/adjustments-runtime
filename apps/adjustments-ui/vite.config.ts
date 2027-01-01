@@ -10,6 +10,14 @@ export default defineConfig({
         target: process.env.API_PROXY_TARGET ?? "http://127.0.0.1:8000",
         changeOrigin: true,
       },
+      "/admin": {
+        target: process.env.API_PROXY_TARGET ?? "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
+      "/static": {
+        target: process.env.API_PROXY_TARGET ?? "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
     },
   },
 });

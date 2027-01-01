@@ -3,17 +3,47 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import zipfile
+from typing import Any
 
+import django
 import pyarrow as pa
 import pyarrow.ipc as pa_ipc
 import pytest
-from fastapi.testclient import TestClient
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
+django.setup()
+
+from django.core.management import call_command
+from django.test import Client as DjangoHttpClient
+from rest_framework.test import APIClient
 
 from adjust_sdk import AdjustmentRule, canonical_rules_hash
-from app.config import get_settings
-from app.main import create_app
+from app.models import RegisteredModel
+from app.runtime import reset_runtime
 from examples.seed_iceberg import seed_all
+
+
+class ApiTestClient:
+    """Thin adapter around DRF APIClient supporting httpx-style `json=` kwargs."""
+
+    __test__ = False
+
+    def __init__(self) -> None:
+        self._client = APIClient()
+
+    def get(self, url: str) -> Any:
+        return self._client.get(url)
+
+    def post(self, url: str, json: Any = None) -> Any:  # noqa: A002
+        return self._client.post(url, data=json, format="json")
+
+    def delete(self, url: str) -> Any:
+        return self._client.delete(url)
+
+
+TestClient = ApiTestClient
 
 
 def _parse_arrow(content: bytes) -> pa.Table:
@@ -23,11 +53,12 @@ def _parse_arrow(content: bytes) -> pa.Table:
 
 @pytest.fixture(scope="module")
 def client():
-    settings = get_settings()
+    reset_runtime()
+    call_command("migrate", verbosity=0)
+    RegisteredModel.objects.all().delete()
+    call_command("bootstrap_dev", verbosity=0)
     seed_all(reset=True)
-    app = create_app(settings)
-    with TestClient(app) as tc:
-        yield tc
+    yield ApiTestClient()
 
 
 def test_health_and_models(client: TestClient):
@@ -872,3 +903,36 @@ def test_persona_sessions_statement_metadata_and_governance(client: TestClient):
     )
     assert ppnr_risk_forbid.status_code == 403
     assert "not editable by 'risk'" in ppnr_risk_forbid.json()["detail"]
+
+
+def test_registered_model_and_django_admin(client: TestClient):
+    # RegisteredModel table is seeded with all 3 models
+    assert RegisteredModel.objects.filter(is_active=True).count() == 3
+
+    # Deactivating a model in Django ORM immediately hides it from /api/models
+    cre = RegisteredModel.objects.get(model_id="cre_stress_9q")
+    cre.is_active = False
+    cre.save(update_fields=["is_active"])
+    try:
+        models_r = client.get("/api/models")
+        assert models_r.status_code == 200
+        ids = {m["model_id"] for m in models_r.json()}
+        assert "cre_stress_9q" not in ids
+        assert {"retail_credit_9q", "ppnr_9q"}.issubset(ids)
+    finally:
+        cre.is_active = True
+        cre.save(update_fields=["is_active"])
+
+    # Dev superuser (admin / admin) can log into Django Admin and browse metadata tables
+    admin_client = DjangoHttpClient()
+    assert admin_client.login(username="admin", password="admin") is True
+    for path in (
+        "/admin/",
+        "/admin/app/registeredmodel/",
+        "/admin/app/adjustmentsession/",
+        "/admin/app/adjustmentdraft/",
+        "/admin/app/adjustmentcommit/",
+        "/admin/app/auditevent/",
+    ):
+        resp = admin_client.get(path)
+        assert resp.status_code == 200, f"Admin page {path} returned {resp.status_code}"

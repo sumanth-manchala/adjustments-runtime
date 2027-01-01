@@ -56,7 +56,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
                                      ▼
 ┌────────────────────────────────────────────────────────────────────────────┐
 │  Generic Adjustments Runtime (services/adjustments-runtime)                │
-│  FastAPI Control Plane · Session, Drafts & SR 11-7 Audit DB (PostgreSQL)   │
+│  Django + DRF Control Plane · Admin, Sessions, Drafts & SR 11-7 Audit DB   │
 └────────────────────────────────────┬───────────────────────────────────────┘
                                      │ WorkerBackend Protocol (Phase 2 OCP seam)
                                      ▼
@@ -94,7 +94,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 | Path | Purpose |
 | :--- | :--- |
-| `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `pnpm`, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
+| `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible pure `conda-forge` Pixi environment (Python 3.11, PostgreSQL, Node.js, `pnpm`, `ffmpeg`, `ty`, Django, Django REST Framework, DuckDB, PyArrow, PyIceberg), `ty` config, and task runner. |
 | `.env.example` | Optional environment variable overrides for external PostgreSQL / S3 (`postgres_rustfs`) and custom ports. |
 | `scripts/dev.py`, `scripts/pg_local.py` | Pure-Python CLI launcher (`pixi run setup`, `dev`, `seed`, `api`, `ui`, `check`) and local PostgreSQL helper using only Pixi-installed binaries (no `bash`, `apt`, or Homebrew required). |
 | `scripts/pg_local.sh` | Legacy bash wrapper around local PostgreSQL (superseded by `scripts/pg_local.py`, retained for convenience). |
@@ -102,7 +102,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 | `scripts/film_demo.mjs` | Reproducible Playwright + `ffmpeg` filming script (`pixi run film-demo`) capturing the standalone Stageshow walkthrough into `docs/images/curve-studio-demo.{gif,mp4}`. |
 | `packages/adjust-sdk/` | Thin Python SDK (`tag_field`, `SchemaManifest`, `AdjustmentRule`, `apply_rules_to_dataframe`, `AdjustmentModel`) implemented by model teams. |
 | `examples/` | `retail_credit_model.py`, `cre_loss_model.py`, `ppnr_model.py`, and `seed_iceberg.py` (seeds 2 Iceberg snapshots per model). |
-| `services/adjustments-runtime/` | FastAPI runtime, SQLAlchemy metadata/drafts/audit DB, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
+| `services/adjustments-runtime/` | Django + DRF runtime (`serializers.py`, `views.py`), Django Admin (`/admin/`) for `RegisteredModel`, sessions, drafts, commits, audit events, and read-only Iceberg catalog tables, PyIceberg `SqlCatalog` wrapper, `WorkerBackend` seam, `InMemorySidecarEngine` (DuckDB + Arrow LRU), and `pytest` integration tests. |
 | `apps/adjustments-ui/` | React + TypeScript + Vite UI designed with **`stageshow`** (`FinanceLook` light default + `ConsoleLook` dark toggle, WCAG 2.1 AA compliant, 14-inch laptop optimized): `AdjustmentWorkbench`, `SessionSidebar` (locked context, Scenario picker + `● Edited` tooltip pills, collapsible multi-select `Slices`), `CurveEditor` (SVG handles, Hold locks, Excel vector paste), `FinanceStatementGrid` (stacked P&L Statement + inline top-down Breakback + `Sub Rows`), `ForecastGrid` (`Rows` / `Sub Rows` / CSV export), `ChartsPanel` (Apache ECharts Trajectory + SR 11-7 Waterfall + side-by-side Compare), `RulesSidebar`, and `AccessibleModal`. |
 | `AGENTS.md` | Engineering, Pixi zero-OS-dependency, `ty`, WCAG 2.1 AA accessibility, and 14-inch responsive layout guidelines for contributors and coding agents. |
 | `.agents/skills/stageshow/`, `skills-lock.json` | Installed [`benjitaylor/skills` (`stageshow`)](https://github.com/benjitaylor/skills) agent skill used to design the UI and animated walkthrough. |
@@ -126,7 +126,7 @@ git clone https://github.com/sumanth-manchala/adjustments-runtime.git
 cd adjustments-runtime
 
 pixi run setup   # installs UI deps, initializes local PostgreSQL (port 54320), seeds Iceberg
-pixi run dev     # starts PostgreSQL + FastAPI (:8000) + Curve Studio UI (:5173)
+pixi run dev     # starts PostgreSQL + Django/DRF (:8000, /admin/ = admin/admin) + Curve Studio UI (:5173)
 ```
 
 > **Zero OS Dependencies (macOS, Linux & Windows 64-bit):** Supports `osx-arm64`, `osx-64`, `linux-64`, `linux-aarch64`, and `win-64`. No `apt-get`, Homebrew, `gcc`, `libpq-dev`, `bash`, or Docker is required. Every helper script (`scripts/dev.py`, `scripts/pg_local.py`) uses only Python stdlib + Pixi binaries, verified on clean `ubuntu-latest` and `windows-latest` runners via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -232,7 +232,7 @@ Model teams write **zero React/UI code**. Any Python model plugs into both the *
 
 ### Risk vs. Finance Workspace Behavior
 
-Both personas run on the exact same FastAPI runtime, DuckDB pivot engine, and Arrow IPC stream—only the primary canvas, editing flow, and publish governance fields adapt:
+Both personas run on the exact same Django + DRF runtime, DuckDB pivot engine, and Arrow IPC stream—only the primary canvas, editing flow, and publish governance fields adapt:
 
 | Capability | Risk Modeller (`persona="risk"`) | Finance Modeller (`persona="finance"`) |
 | :--- | :--- | :--- |

@@ -142,6 +142,10 @@ def cmd_setup(args: argparse.Namespace) -> None:
         _run([sys.executable, str(PG_SCRIPT), "init"], env=env)
         _run([sys.executable, str(PG_SCRIPT), "start"], env=env)
 
+    manage_py = str(PROJECT_ROOT / "services" / "adjustments-runtime" / "manage.py")
+    _run([sys.executable, manage_py, "migrate", "--noinput"], env=env)
+    _run([sys.executable, manage_py, "bootstrap_dev"], env=env)
+
     seed_cmd = [sys.executable, "-m", "examples.seed_iceberg"]
     if args.reset:
         seed_cmd.append("--reset")
@@ -150,6 +154,7 @@ def cmd_setup(args: argparse.Namespace) -> None:
     print(
         "\nSetup complete!\n"
         f"  Storage mode : {mode}\n"
+        "  Django Admin : http://127.0.0.1:8000/admin/ (admin / admin)\n"
         "  Start app    : pixi run dev"
         + (f" --mode {mode}" if mode != "postgres_local" else "")
         + (f" --pg-port {args.pg_port}" if mode == "postgres_local" and args.pg_port != 54320 else "")
@@ -201,7 +206,7 @@ def cmd_start(args: argparse.Namespace) -> None:
             sys.executable,
             "-m",
             "uvicorn",
-            "app.main:app",
+            "app.asgi:application",
             "--app-dir",
             "services/adjustments-runtime",
             "--host",
@@ -232,7 +237,8 @@ def cmd_start(args: argparse.Namespace) -> None:
 
     print(f"\nStarting adjustments-runtime (mode={mode})")
     if not args.ui_only:
-        print(f"  FastAPI docs  : http://{args.host}:{api_port}/docs")
+        print(f"  Django Admin  : http://{args.host}:{api_port}/admin/ (admin / admin)")
+        print(f"  DRF API       : http://{args.host}:{api_port}/api/models")
     if not args.api_only:
         print(f"  Curve Studio  : http://localhost:{ui_port}/")
         print(f"  Walkthrough   : http://localhost:{ui_port}/?demo=stageshow")
