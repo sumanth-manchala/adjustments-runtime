@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     # Storage modes:
     #   postgres_local  -> Local Pixi PostgreSQL (metadata + SqlCatalog) + local disk warehouse (default)
     #   local           -> SQLite (metadata + SqlCatalog) + local disk warehouse (zero daemon)
-    #   postgres_rustfs -> PostgreSQL (metadata + SqlCatalog) + RustFS S3 (Docker Compose)
+    #   postgres_rustfs -> External PostgreSQL (metadata + SqlCatalog) + S3 / RustFS warehouse
     storage_mode: Literal["postgres_rustfs", "postgres_local", "local"] = "postgres_local"
 
     pg_host: str = Field(default="127.0.0.1", validation_alias=AliasChoices("pg_host", "PGHOST"))

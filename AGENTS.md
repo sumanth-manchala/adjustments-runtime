@@ -6,7 +6,8 @@ This file captures the engineering, environment, design, and accessibility stand
 
 ## 1. Environment & Tooling (Zero Host OS Dependencies)
 - **Use Pixi for everything** (`pixi.toml` + `pixi.lock`). Never rely on Homebrew, `apt-get`, system Python, system Node, or system PostgreSQL.
-- Every local tool (`python 3.11`, `postgresql`, `nodejs`, `ffmpeg`, `ty`, `pytest`, `uvicorn`) lives inside `.pixi/envs/default/bin/`.
+- Every local tool (`python 3.11`, `postgresql`, `nodejs`, `pnpm`, `ffmpeg`, `ty`, `pytest`, `uvicorn`) lives inside `.pixi/envs/default/bin/`.
+- **Registry-agnostic lockfiles:** Keep `apps/adjustments-ui` on `pnpm` (`pnpm-lock.yaml` stores zero registry hostnames) and keep `pixi.toml` / `pixi.lock` pointing at public `conda-forge`; corporate Artifactory mirrors are configured via `~/.pixi/config.toml` and `~/.npmrc`, never committed.
 - **Pure-Python helpers:** Keep operational scripts (`scripts/dev.py`, `scripts/pg_local.py`) in Python stdlib—do not add new `bash` or GNU coreutils dependencies.
 - **Root-container safety:** `scripts/dev.py` must automatically fall back to `--mode local` (SQLite) when running as UID 0 (`root`), since PostgreSQL refuses to run as root.
 - **No WebSockets / No SSE:** Corporate networks frequently block WebSockets and SSE. Use standard HTTP polling (`/api/sessions/{id}/status`) and binary HTTP Arrow IPC streams (`application/vnd.apache.arrow.stream`).

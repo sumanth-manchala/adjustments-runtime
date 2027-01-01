@@ -94,8 +94,8 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 | Path | Purpose |
 | :--- | :--- |
-| `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
-| `docker-compose.yml`, `.env.example` | PostgreSQL 16 + RustFS S3 (`s3://ccar-warehouse/`) + bucket init container. |
+| `pixi.toml`, `pixi.lock`, `ty.toml` | Reproducible Pixi environment (Python 3.11, PostgreSQL, Node.js, `pnpm`, `ffmpeg`, `ty`, FastAPI, DuckDB, PyArrow, PyIceberg, SQLAlchemy, editable `adjust-sdk`), `ty` config, and task runner. |
+| `.env.example` | Optional environment variable overrides for external PostgreSQL / S3 (`postgres_rustfs`) and custom ports. |
 | `scripts/dev.py`, `scripts/pg_local.py` | Pure-Python CLI launcher (`pixi run setup`, `dev`, `seed`, `api`, `ui`, `check`) and local PostgreSQL helper using only Pixi-installed binaries (no `bash`, `apt`, or Homebrew required). |
 | `scripts/pg_local.sh` | Legacy bash wrapper around local PostgreSQL (superseded by `scripts/pg_local.py`, retained for convenience). |
 | `.github/workflows/ci.yml` | Clean `ubuntu-latest` CI workflow verifying `pixi run setup` and `pixi run check --pg` with zero `apt-get` / OS package installs. |
@@ -112,7 +112,7 @@ See [docs/architecture.md](docs/architecture.md) for the full PyArrow roles cont
 
 ## Quickstart (2 Commands via Pixi)
 
-Only `git` and [Pixi](https://pixi.sh/) are needed—Python, PostgreSQL, Node.js, `ffmpeg`, `ty`, and all native libraries are installed prebuilt from `conda-forge` inside `.pixi/`.
+Only `git` and [Pixi](https://pixi.sh/) are needed—Python, PostgreSQL, Node.js, `pnpm`, `ffmpeg`, `ty`, and all native libraries are installed prebuilt from `conda-forge` inside `.pixi/`.
 
 ```bash
 # 0. Install Pixi (skip if already installed)
@@ -129,7 +129,7 @@ pixi run dev     # starts PostgreSQL + FastAPI (:8000) + Curve Studio UI (:5173)
 > **Zero OS Dependencies (Cloud Agents & Clean Containers):** No `apt-get`, Homebrew, `gcc`, `libpq-dev`, `bash`, or Docker is required. Every helper script (`scripts/dev.py`, `scripts/pg_local.py`) uses only Python stdlib + Pixi binaries, verified on clean `ubuntu-latest` runners via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 >
 > - **Running as `root` in a container?** PostgreSQL refuses to run as UID 0, so `pixi run setup` and `pixi run dev` automatically fall back to `--mode local` (zero-daemon SQLite + local disk Iceberg).
-> - **Optional extras only when used:** Docker is only needed for `--mode postgres_rustfs --docker` (RustFS S3); Chromium is only needed if you re-film the demo (`pixi run npx --prefix apps/adjustments-ui playwright-core install chromium`, or set `CHROME_PATH`).
+> - **Optional extras only when used:** Chromium is only needed if you re-film the demo (`pixi run pnpm --dir apps/adjustments-ui exec playwright-core install chromium`, or set `CHROME_PATH`).
 
 Open `http://localhost:5173` (or `http://localhost:5173/?demo=stageshow` for the walkthrough). Press `Ctrl+C` to stop both servers cleanly.
 
@@ -144,13 +144,47 @@ Every task forwards extra CLI flags straight to [`scripts/dev.py`](scripts/dev.p
 | **Use custom ports** | `pixi run dev --api-port 8010 --ui-port 5174` |
 | **Zero-daemon SQLite mode** (no Postgres) | `pixi run setup --mode local` then `pixi run dev --mode local` |
 | **Custom local Postgres port** | `pixi run setup --pg-port 54330` then `pixi run dev --pg-port 54330` |
-| **Docker Compose (Postgres + RustFS S3)** | `cp .env.example .env && pixi run setup --mode postgres_rustfs --docker && pixi run dev --mode postgres_rustfs` |
+| **External PostgreSQL + S3 / RustFS** | `cp .env.example .env` *(set `DATABASE_URL` + `S3_*`)* then `pixi run setup --mode postgres_rustfs && pixi run dev --mode postgres_rustfs` |
 | **Run API & UI in separate terminals** | `pixi run api --port 8010` and `pixi run ui --port 5174 --api-port 8010` |
 | **Simulate slow OCP pod startup** | `pixi run dev --delay-ms 1500` |
 | **Re-seed fresh Iceberg snapshots** | `pixi run seed-reset` (add `--mode local` or `--pg-port 54330` if needed) |
 | **Run all checks in one command** | `pixi run check` *(add `--pg` to include PostgreSQL tests)* |
 
-*(In Docker Compose mode, RustFS S3 API runs on `http://localhost:9000` and console on `http://localhost:9001` with `rustfsadmin` / `rustfsadmin`.)*
+### Corporate Artifactory & OSS Dual-Registry Setup (Zero Lockfile Edits)
+
+Both lockfiles in this repo are designed to work **unchanged** across public OSS registries (`conda-forge`, `pypi.org`, `registry.npmjs.org`) and private **corporate Artifactory / Nexus** mirrors:
+
+- **`pixi.lock`** stays OSS; Pixi rewrites download URLs on the fly via machine-level `[mirrors]` while still verifying every SHA-256 hash.
+- **`apps/adjustments-ui/pnpm-lock.yaml`** (`pnpm` installed via Pixi) stores **zero registry hostnames**—only package names, versions, and SHA-512 integrity hashes.
+
+On corporate laptops, CI runners, or OCP build containers, configure **user/machine-level files** (never committed to Git):
+
+1. **Pixi (`~/.pixi/config.toml` or `/etc/pixi/config.toml`):**
+   ```toml
+   [mirrors]
+   "https://conda.anaconda.org/conda-forge" = [
+     "https://artifactory.corp.bank/artifactory/conda-forge"
+   ]
+
+   [pypi-config]
+   index-url = "https://artifactory.corp.bank/artifactory/api/pypi/pypi-virtual/simple"
+   ```
+   Authenticate with `pixi auth login https://artifactory.corp.bank --token "$ARTIFACTORY_TOKEN"` (or `~/.netrc`).
+
+2. **pnpm (`~/.npmrc` or `NPM_CONFIG_REGISTRY`):**
+   ```ini
+   registry=https://artifactory.corp.bank/artifactory/api/npm/npm-virtual/
+   //artifactory.corp.bank/artifactory/api/npm/npm-virtual/:_authToken=${ARTIFACTORY_TOKEN}
+   cafile=/path/to/corp-root-ca.pem
+   ```
+
+3. **Corporate Root CA (TLS):**
+   ```bash
+   export SSL_CERT_FILE=/path/to/corp-root-ca.pem
+   export NODE_EXTRA_CA_CERTS=/path/to/corp-root-ca.pem
+   ```
+
+Then run the exact same `pixi run setup` and `pixi run dev` commands—no edits to `pixi.toml`, `pixi.lock`, `package.json`, or `pnpm-lock.yaml`.
 
 #### Running ad-hoc / custom commands inside Pixi
 You can run **any** custom command inside the isolated environment without global installs or manual activation:

@@ -112,13 +112,11 @@ def cmd_setup(args: argparse.Namespace) -> None:
     env = _build_env(mode, args.pg_port)
 
     if not args.skip_ui:
-        _run(["npm", "--prefix", str(UI_DIR), "install"], env=env)
+        _run(["pnpm", "--dir", str(UI_DIR), "install"], env=env)
 
     if mode == "postgres_local":
         _run([sys.executable, str(PG_SCRIPT), "init"], env=env)
         _run([sys.executable, str(PG_SCRIPT), "start"], env=env)
-    elif mode == "postgres_rustfs" and args.docker:
-        _run(["docker", "compose", "up", "-d"], env=env)
 
     seed_cmd = [sys.executable, "-m", "examples.seed_iceberg"]
     if args.reset:
@@ -196,12 +194,11 @@ def cmd_start(args: argparse.Namespace) -> None:
             (
                 "ui",
                 [
-                    "npm",
-                    "--prefix",
+                    "pnpm",
+                    "--dir",
                     str(UI_DIR),
-                    "run",
-                    "dev",
-                    "--",
+                    "exec",
+                    "vite",
                     "--port",
                     str(ui_port),
                     "--strictPort",
@@ -270,7 +267,7 @@ def cmd_check(args: argparse.Namespace) -> None:
             env=_build_env("postgres_local", args.pg_port),
         )
     if not args.skip_ui:
-        _run(["npm", "--prefix", str(UI_DIR), "run", "build"])
+        _run(["pnpm", "--dir", str(UI_DIR), "run", "build"])
 
 
 def _add_storage_flags(parser: argparse.ArgumentParser) -> None:
@@ -278,7 +275,7 @@ def _add_storage_flags(parser: argparse.ArgumentParser) -> None:
         "--mode",
         choices=VALID_MODES,
         default=None,
-        help="Storage mode: postgres_local (default, or local when running as root), local (SQLite), or postgres_rustfs (Docker)",
+        help="Storage mode: postgres_local (default, or local when running as root), local (SQLite), or postgres_rustfs (external Postgres + S3)",
     )
     parser.add_argument(
         "--pg-port",
@@ -298,8 +295,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup = sub.add_parser("setup", help="Install UI deps, init storage, and seed Iceberg tables")
     _add_storage_flags(p_setup)
     p_setup.add_argument("--reset", action="store_true", help="Drop and recreate seeded Iceberg tables")
-    p_setup.add_argument("--skip-ui", action="store_true", help="Skip npm install for the UI")
-    p_setup.add_argument("--docker", action="store_true", help="Run docker compose up -d in postgres_rustfs mode")
+    p_setup.add_argument("--skip-ui", action="store_true", help="Skip pnpm install for the UI")
     p_setup.set_defaults(func=cmd_setup)
 
     p_seed = sub.add_parser("seed", help="Seed or reset sample Iceberg tables")
