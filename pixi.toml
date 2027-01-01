@@ -29,16 +29,13 @@ ty = ">=1.0"
 ffmpeg = ">=7"
 pip = "*"
 
-[pypi-dependencies]
-adjust-sdk = { path = "./packages/adjust-sdk", editable = true }
-
 [activation.env]
-PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/services/adjustments-runtime"
+PYTHONPATH = "$PIXI_PROJECT_ROOT:$PIXI_PROJECT_ROOT/packages/adjust-sdk:$PIXI_PROJECT_ROOT/services/adjustments-runtime"
 PYTHONUNBUFFERED = "1"
 PYTHONUTF8 = "1"
 
 [target.win-64.activation.env]
-PYTHONPATH = "$PIXI_PROJECT_ROOT;$PIXI_PROJECT_ROOT/services/adjustments-runtime"
+PYTHONPATH = "$PIXI_PROJECT_ROOT;$PIXI_PROJECT_ROOT/packages/adjust-sdk;$PIXI_PROJECT_ROOT/services/adjustments-runtime"
 PYTHONUNBUFFERED = "1"
 PYTHONUTF8 = "1"
 
